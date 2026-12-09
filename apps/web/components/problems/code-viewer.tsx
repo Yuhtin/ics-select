@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { EditorView, lineNumbers } from '@codemirror/view';
+import { EditorView, highlightSpecialChars, lineNumbers } from '@codemirror/view';
 import { python } from '@codemirror/lang-python';
 import { pythonHighlighting } from '@/lib/problems/editor-highlight';
 import { editorTheme } from './code-editor';
@@ -25,6 +25,8 @@ export default function CodeViewer({ code, ariaLabel = 'Submitted code' }: CodeV
       parent: host.current,
       extensions: [
         lineNumbers(),
+        // Control and direction characters are drawn as visible marks, as in the editor.
+        highlightSpecialChars(),
         python(),
         pythonHighlighting,
         editorTheme,
