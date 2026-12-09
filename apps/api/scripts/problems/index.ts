@@ -1,8 +1,32 @@
 import type { ProblemSeed } from './types';
+import { threeSum } from './3sum';
+import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
+import { containerWithMostWater } from './container-with-most-water';
+import { containsDuplicate } from './contains-duplicate';
 import { groupAnagrams } from './group-anagrams';
+import { longestConsecutiveSequence } from './longest-consecutive-sequence';
+import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { twoSum } from './two-sum';
+import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
+import { validPalindrome } from './valid-palindrome';
+import { validParentheses } from './valid-parentheses';
 
-export const PROBLEMS: ProblemSeed[] = [twoSum, groupAnagrams, topKFrequentElements, productOfArrayExceptSelf, validAnagram];
+export const PROBLEMS: ProblemSeed[] = [
+  twoSum,
+  groupAnagrams,
+  topKFrequentElements,
+  productOfArrayExceptSelf,
+  validAnagram,
+  containsDuplicate,
+  validPalindrome,
+  bestTimeToBuyAndSellStock,
+  validParentheses,
+  plusOne,
+  longestConsecutiveSequence,
+  containerWithMostWater,
+  twoSumII,
+  threeSum,
+];
