@@ -11,7 +11,7 @@ import {
 import type { ProblemDto } from '../../lib/queries/problems';
 import { formatArgs, formatValue } from '../../lib/problems/format';
 
-const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
+export const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
   ACCEPTED: { icon: CheckCircle2, text: 'text-success', border: 'border-success' },
   WRONG_ANSWER: { icon: XCircle, text: 'text-danger', border: 'border-danger' },
   RUNTIME_ERROR: { icon: AlertTriangle, text: 'text-danger', border: 'border-danger' },
@@ -28,7 +28,7 @@ const STATUS_LABEL: Record<CaseStatus, string> = {
   CONSTRAINT_VIOLATED: VERDICT_LABELS.CONSTRAINT_VIOLATED,
 };
 
-function Field({ label, children }: { label: string; children: string }) {
+export function Field({ label, children }: { label: string; children: string }) {
   return (
     <div className="grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-3">
       <dt className="font-sans text-xs text-fg-mute">{label}</dt>
