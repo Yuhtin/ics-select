@@ -37,9 +37,9 @@ describe('classifyPython', () => {
     expect(of('type', found)).toEqual(['dict', 'ValueError', 'str']);
   });
 
-  it('marks the base classes of a class, not its own name', () => {
-    const found = classify('class Node(Base, metaclass=Meta):\n    pass\n');
-    expect(of('type', found)).toEqual(['Base']);
+  it('marks the plain base classes of a class, not its name, keyword or starred arguments', () => {
+    expect(of('type', classify('class Node(Base, metaclass=Meta):\n    pass\n'))).toEqual(['Base']);
+    expect(of('type', classify('class A(B, *bases, **kw):\n    pass\n'))).toEqual(['B']);
   });
 
   it('marks self and cls wherever they appear', () => {
@@ -56,6 +56,94 @@ describe('classifyPython', () => {
   it('marks module, class and function docstrings, not other strings', () => {
     const found = classify('"""Module."""\nclass A:\n    # note\n    """Class."""\n    def m(self):\n        "Method."\n        x = "value"\n        "loose"\n');
     expect(of('docstring', found)).toEqual(['"""Module."""', '"""Class."""', '"Method."']);
+  });
+
+  it('accepts raw docstrings and refuses bytes literals', () => {
+    expect(of('docstring', classify('def f():\n    r"""Raw \\d."""\n'))).toEqual(['r"""Raw \\d."""']);
+    expect(of('docstring', classify('def f():\n    b"bytes"\n'))).toEqual([]);
+    expect(of('docstring', classify('def f():\n    Rb"bytes"\n'))).toEqual([]);
+  });
+
+  it.each([
+    ['if', 'if x:\n    "s"\n'],
+    ['else', 'if x:\n    pass\nelse:\n    "s"\n'],
+    ['for', 'for x in y:\n    "s"\n'],
+    ['while', 'while x:\n    "s"\n'],
+    ['try', 'try:\n    "s"\nfinally:\n    pass\n'],
+    ['except', 'try:\n    pass\nexcept E:\n    "s"\n'],
+    ['finally', 'try:\n    pass\nfinally:\n    "s"\n'],
+    ['with', 'with x:\n    "s"\n'],
+  ])('treats a string that opens a %s body as an ordinary string', (_, code) => {
+    expect(of('docstring', classify(code))).toEqual([]);
+    expect(of('docstring', classify(`def f():\n${code.replace(/^/gm, '    ')}`))).toEqual([]);
+  });
+
+  // The code's own bindings: the name is plain where it is bound.
+  it.each([
+    ['a parameter', 'def f(id, max=1, *list, **dict): pass\n'],
+    ['a lambda parameter', 'g = lambda max, min: 0\n'],
+    ['a keyword argument name', 'f(id=3, key=4, type=5)\n'],
+    ['an assignment target', 'max = 3\n'],
+    ['a chained assignment target', 'min = max = 3\n'],
+    ['a list assigned to a builtin name', 'list = []\n'],
+    ['an augmented assignment target', 'sum += 1\n'],
+    ['an annotated target without a value', 'id: "T"\n'],
+    ['an annotated target with a value', 'max: "T" = 3\n'],
+    ['tuple targets', 'min, max = 1, 2\n'],
+    ['nested and bracketed targets', 'min, (max, sum) = 1, (2, 3)\n[id, len] = 4, 5\n'],
+    ['a starred target', '*list, max = xs\n'],
+    ['a walrus target', 'if (max := 10) > 5: pass\n'],
+    ['for targets', 'for id, (min, max) in pairs: pass\n'],
+    ['a comprehension target', 'ys = [1 for max in xs]\n'],
+    ['a with-as target', 'with ctx() as input: pass\n'],
+    ['an except-as target', 'try:\n    pass\nexcept E as type:\n    pass\n'],
+    ['an imported name', 'import input\n'],
+    ['a from-import name and its module path', 'from format import hash\n'],
+    ['an import-as name', 'import numpy as sum\nfrom a import b as max\n'],
+    ['a global name', 'def f():\n    global max, min\n'],
+    ['a nonlocal name', 'def f():\n    nonlocal max\n'],
+    ['a del target', 'del max, min\n'],
+    ['a function name', 'def max(): pass\n'],
+    ['a class name', 'class list: pass\n'],
+    ['an exception-like name that is assigned', 'ParseError = 1\nMyWarning: "T" = 2\n'],
+  ])('leaves %s plain', (_, code) => {
+    const found = classify(code);
+    expect(of('builtin', found)).toEqual([]);
+    expect(of('type', found)).toEqual([]);
+  });
+
+  it('still marks the value of a keyword argument and of a parameter default', () => {
+    expect(of('builtin', classify('f(id=3, key=max)\n'))).toEqual(['max']);
+    expect(of('builtin', classify('def f(key=len): pass\n'))).toEqual(['len']);
+    expect(of('type', classify('x = dict(default=list)\n'))).toEqual(['dict', 'list']);
+  });
+
+  it('still marks the value side of an assignment, a loop and an attribute or item target', () => {
+    expect(of('builtin', classify('best = max(xs)\nfor i in sorted(xs): pass\n'))).toEqual(['max', 'sorted']);
+    expect(of('builtin', classify('a, b = min, max\nx = (len, sum)\n'))).toEqual(['min', 'max', 'len', 'sum']);
+    expect(of('builtin', classify('cache[id(x)] = 1\nvars(o).x = 2\n'))).toEqual(['id', 'vars']);
+    expect(of('type', classify('try:\n    pass\nexcept (ValueError, KeyError) as e:\n    pass\n'))).toEqual(['ValueError', 'KeyError']);
+  });
+
+  it('leaves a builtin name plain after the document binds it, and marked before', () => {
+    const found = classify('a = max(1, 2)\nmax = 3\nb = max + len(x)\ndef f(len): pass\nc = len\n');
+    expect(of('builtin', found)).toEqual(['max', 'len']);
+  });
+
+  it('keeps a keyword argument name from shadowing the builtin', () => {
+    expect(of('builtin', classify('f(max=1)\nb = max(2, 3)\n'))).toEqual(['max']);
+  });
+
+  it('applies shadowing to builtin types and exception names too', () => {
+    const found = classify('list = [1]\nx = list\nValueError = 1\nraise ValueError\ny = dict()\n');
+    expect(of('type', found)).toEqual(['dict']);
+  });
+
+  it('finds a binding outside the requested window', () => {
+    const code = 'max = 3\nprint(max)\n';
+    const tree = pythonLanguage.parser.parse(code);
+    const found = classifyPython(tree, (from, to) => code.slice(from, to), 8, code.length);
+    expect(found).toEqual([{ from: 8, to: 13, kind: 'builtin' }]);
   });
 
   it('marks the return arrow as an operator and colons as punctuation', () => {
