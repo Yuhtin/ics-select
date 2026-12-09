@@ -38,6 +38,217 @@ describe('outputsMatch (EXACT)', () => {
   });
 });
 
+const ALL_MODES = ['EXACT', 'ANY_ORDER_OUTER', 'ANY_ORDER_NESTED'] as const;
+
+describe.each(ALL_MODES)('outputsMatch (%s): rules shared by every mode', (mode) => {
+  it.each([
+    [2, 2.0],
+    [[1, 2.0, 3], [1.0, 2, 3.0]],
+    [0, -0],
+    [1e3, 1000],
+    [[[1.0]], [[1]]],
+    [{ a: 1, b: [2] }, { b: [2], a: 1 }],
+    [null, null],
+    ['', ''],
+    [[], []],
+    [[[]], [[]]],
+    [{}, {}],
+  ])('%j matches %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, mode)).toBe(true);
+  });
+
+  it.each([
+    // A boolean is never a number, and nothing is coerced.
+    [1, true],
+    [0, false],
+    [[1, 0], [true, false]],
+    [1, '1'],
+    [0, null],
+    [false, null],
+    ['', null],
+    [[], null],
+    [[], {}],
+    [[], [[]]],
+    [[1], 1],
+    ['ab', ['a', 'b']],
+    [2, 2.5],
+    [2, 2.0000001],
+    // Missing, extra and duplicated elements.
+    [[1, 2, 3], [1, 2]],
+    [[1, 2], [1, 2, 3]],
+    [[1, 2], [1, 2, 2]],
+    [[1, 1, 2], [1, 2, 2]],
+    [[1, 1, 2], [1, 2]],
+    [[], [0]],
+    [[null], []],
+    [[[1, 2], [3]], [[1, 2]]],
+    [[[1, 2], [3]], [[1, 2], [3], [3]]],
+    [[[1, 2], [3]], [[1, 2], [3], []]],
+    [[['a', 'b']], [['a', 'b', 'b']]],
+    [[['a', 'b', 'b']], [['a', 'a', 'b']]],
+    [{ a: 1 }, { a: 1, b: 2 }],
+    [{ a: [1, 2] }, { a: [1] }],
+    // A string holding the text of a list is still a string.
+    [['[1,2]'], [[1, 2]]],
+    [['a,b'], ['a', 'b']],
+    [['a"', 'b'], ['a', '"b']],
+  ])('%j does not match %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, mode)).toBe(false);
+    expect(outputsMatch(actual, expected, mode)).toBe(false);
+  });
+
+  // NaN and ±Infinity have no JSON form, so a runner never delivers them: the
+  // Python driver reports them as an error, and JSON.stringify writes them as
+  // null. What the judge can receive in their place is null, and null matches
+  // only null.
+  it('null matches only null', () => {
+    expect(outputsMatch(null, null, mode)).toBe(true);
+    expect(outputsMatch([1, null], [1, null], mode)).toBe(true);
+    for (const other of [0, false, '', 'null', [], {}, [null]]) {
+      expect(outputsMatch(null, other, mode)).toBe(false);
+      expect(outputsMatch(other, null, mode)).toBe(false);
+    }
+  });
+
+  // Handed to the judge directly, such a value matches nothing, itself included.
+  it.each([NaN, Infinity, -Infinity, undefined])('%s matches nothing', (value) => {
+    expect(outputsMatch(value, value, mode)).toBe(false);
+    expect(outputsMatch([1, value], [1, value], mode)).toBe(false);
+    expect(outputsMatch({ a: value }, { a: value }, mode)).toBe(false);
+    expect(outputsMatch(value, null, mode)).toBe(false);
+    expect(outputsMatch(null, value, mode)).toBe(false);
+  });
+});
+
+describe('outputsMatch (ANY_ORDER_OUTER)', () => {
+  it.each([
+    [[1, 2, 3], [3, 1, 2]],
+    [[1, 1, 2], [1, 2, 1]],
+    [[2, 2.0, 1], [1, 2, 2]],
+    [['b', 'a'], ['a', 'b']],
+    [[[1, 2], [3, 4]], [[3, 4], [1, 2]]],
+    [[[1, 2], [1, 2], []], [[], [1, 2], [1, 2]]],
+    [[1, 'a', null, true, [1], { k: 1 }], [{ k: 1 }, [1], true, null, 'a', 1]],
+    [[1, '1', true], [true, 1, '1']],
+    [[10, 9, 1], [1, 9, 10]],
+    [[-1, 0, 1], [1, -1, 0]],
+  ])('%j matches %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_OUTER')).toBe(true);
+    expect(outputsMatch(actual, expected, 'ANY_ORDER_OUTER')).toBe(true);
+  });
+
+  it.each([
+    // Only the outermost list is unordered.
+    [[[1, 2], [3, 4]], [[2, 1], [3, 4]]],
+    [[[1, 2], [3, 4]], [[4, 3], [2, 1]]],
+    [[[[1], [2]]], [[[2], [1]]]],
+    // A list inside an object is not the outermost list.
+    [{ a: [1, 2] }, { a: [2, 1] }],
+    [[{ a: [1, 2] }], [{ a: [2, 1] }]],
+    [[1, 1], [1, true]],
+    [[1, '1'], [1, 1]],
+  ])('%j does not match %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_OUTER')).toBe(false);
+    expect(outputsMatch(actual, expected, 'ANY_ORDER_OUTER')).toBe(false);
+  });
+
+  it('a value that is not a list is compared exactly', () => {
+    expect(outputsMatch(3, 3, 'ANY_ORDER_OUTER')).toBe(true);
+    expect(outputsMatch('ab', 'ba', 'ANY_ORDER_OUTER')).toBe(false);
+  });
+});
+
+describe('outputsMatch (ANY_ORDER_NESTED)', () => {
+  it.each([
+    [[1, 2, 3], [3, 1, 2]],
+    [[[1, 2], [3, 4]], [[4, 3], [2, 1]]],
+    [[['bat'], ['nat', 'tan'], ['ate', 'eat', 'tea']], [['tea', 'ate', 'eat'], ['bat'], ['tan', 'nat']]],
+    // Duplicates, inside a group and between groups.
+    [[['a', 'a', 'b'], ['c']], [['c'], ['a', 'b', 'a']]],
+    [[[1, 2], [2, 1], [3]], [[3], [1, 2], [1, 2]]],
+    [[[], [1], []], [[1], [], []]],
+    [[['']], [['']]],
+    // Every depth is unordered, lists inside objects included.
+    [[[[1, 2], [3]], [[4]]], [[[4]], [[3], [2, 1]]]],
+    [{ a: [1, 2] }, { a: [2, 1] }],
+    [[1, [2, 'a'], null], [null, ['a', 2], 1]],
+    [[[1, 2.0]], [[2, 1.0]]],
+  ])('%j matches %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_NESTED')).toBe(true);
+    expect(outputsMatch(actual, expected, 'ANY_ORDER_NESTED')).toBe(true);
+  });
+
+  it.each([
+    // Elements may not move between groups.
+    [[[1, 2], [3]], [[1], [2, 3]]],
+    [[[1, 2], [3]], [[1, 2, 3]]],
+    [[[1, 2], [3]], [1, 2, 3]],
+    [[['a', 'b'], ['a']], [['a', 'a'], ['b']]],
+    [[[1, 1], [2]], [[1], [1, 2]]],
+    [[[1, 2], [1, 2]], [[1, 2]]],
+    [[[1, 2]], [[1, 2], [2, 1]]],
+    [[[1], [true]], [[1], [1]]],
+    [[['1'], [1]], [[1], [1]]],
+  ])('%j does not match %j', (expected, actual) => {
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_NESTED')).toBe(false);
+    expect(outputsMatch(actual, expected, 'ANY_ORDER_NESTED')).toBe(false);
+  });
+});
+
+describe('outputsMatch: long lists', () => {
+  it('compares 200k unordered groups well within a second or two', () => {
+    const n = 200_000;
+    const expected = Array.from({ length: n }, (_, i) => [i % 1000, i]);
+    const actual = expected.map((pair) => [...pair].reverse()).reverse();
+    const started = Date.now();
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_NESTED')).toBe(true);
+    actual[n - 1] = [0, -1];
+    expect(outputsMatch(expected, actual, 'ANY_ORDER_NESTED')).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe.each(ALL_MODES)('outputsMatch (%s): extreme shapes', (mode) => {
+  const nested = (depth: number) => {
+    let value: unknown = [];
+    for (let i = 0; i < depth; i++) value = [value];
+    return value;
+  };
+
+  it('a list nested deeper than the call stack can walk is a Wrong Answer, not a throw', () => {
+    const deep = nested(200_000);
+    expect(outputsMatch(deep, deep, mode)).toBe(false);
+    expect(judgeCase(deep, ok(nested(200_000)), mode)).toBe('WRONG_ANSWER');
+    expect(judgeCase([1], ok([deep]), mode)).toBe('WRONG_ANSWER');
+    expect(judge(cases([[1]]), [ok([deep])], mode).verdict).toBe('WRONG_ANSWER');
+  });
+
+  it('a huge output of the wrong length is rejected without being walked', () => {
+    const huge = Array.from({ length: 2_000_000 }, (_, i) => [i, [String(i)]]);
+    const started = performance.now();
+    expect(outputsMatch([1, 2], huge, mode)).toBe(false);
+    expect(outputsMatch(huge, [], mode)).toBe(false);
+    expect(outputsMatch(huge, null, mode)).toBe(false);
+    expect(outputsMatch(7, huge, mode)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+});
+
+describe('judgeCase with an order-free mode', () => {
+  it('passes a reordered answer and fails a missing, extra or duplicated element', () => {
+    const expected = [['a', 'b'], ['c']];
+    expect(judgeCase(expected, ok([['c'], ['b', 'a']]), 'ANY_ORDER_NESTED')).toBe('PASSED');
+    expect(judgeCase(expected, ok([['c'], ['b', 'a']]), 'ANY_ORDER_OUTER')).toBe('WRONG_ANSWER');
+    expect(judgeCase(expected, ok([['c'], ['a', 'b']]), 'ANY_ORDER_OUTER')).toBe('PASSED');
+    for (const mode of ALL_MODES) {
+      expect(judgeCase(expected, ok([['a', 'b']]), mode)).toBe('WRONG_ANSWER');
+      expect(judgeCase(expected, ok([['a', 'b'], ['c'], ['d']]), mode)).toBe('WRONG_ANSWER');
+      expect(judgeCase(expected, ok([['a', 'b'], ['c'], ['c']]), mode)).toBe('WRONG_ANSWER');
+      expect(judgeCase(expected, ok(null), mode)).toBe('WRONG_ANSWER');
+    }
+  });
+});
+
 describe('judgeCase', () => {
   it.each([
     ['PASSED', ok([0, 1])],
@@ -100,6 +311,14 @@ describe('judge', () => {
   it('carries stdout and elapsed time through', () => {
     const j = judge(cases(1), [ok(1, { stdout: 'hi\n', elapsedMs: 7 })], 'EXACT');
     expect(j.cases[0]).toMatchObject({ stdout: 'hi\n', elapsedMs: 7 });
+  });
+
+  it('judges every case with the mode of the problem', () => {
+    const battery = cases([1, 2], [[1], [2, 3]]);
+    const reordered = [ok([2, 1]), ok([[3, 2], [1]])];
+    expect(judge(battery, reordered, 'ANY_ORDER_NESTED')).toMatchObject({ verdict: 'ACCEPTED', passed: 2 });
+    expect(judge(battery, reordered, 'ANY_ORDER_OUTER')).toMatchObject({ verdict: 'WRONG_ANSWER', passed: 1, failedIndex: 1 });
+    expect(judge(battery, reordered, 'EXACT')).toMatchObject({ verdict: 'WRONG_ANSWER', passed: 0, failedIndex: 0 });
   });
 
   it('no cases is ACCEPTED with zero totals', () => {

@@ -599,8 +599,14 @@ model OpportunityInterest {
 }
 
 // How the judge compares an obtained output with the expected one.
+// ANY_ORDER_OUTER ignores the order of the outermost list; ANY_ORDER_NESTED
+// ignores the order of every list. ANY_ORDER_NESTED ignores order inside
+// inner lists too, so problems whose inner lists are ordered (intervals,
+// edges, coordinates, pairs) must use ANY_ORDER_OUTER.
 enum ProblemComparison {
   EXACT
+  ANY_ORDER_OUTER
+  ANY_ORDER_NESTED
 }
 
 // What the judge must support to run a problem: FUNCTION = a single function

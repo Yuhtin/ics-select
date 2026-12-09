@@ -25,6 +25,22 @@ describe('python driver', () => {
     expect(run(code, 'f', []).actual).toEqual([null, true, 'a', [1, 2], { k: [1.5] }]);
   });
 
+  it('a returned tuple arrives as a list, at the top level and nested', () => {
+    expect(run('def f():\n    return (1, 2)\n', 'f', []).actual).toEqual([1, 2]);
+    expect(run('def f():\n    return ()\n', 'f', []).actual).toEqual([]);
+    expect(run('def f():\n    return ((1, "a"), [(), (2,)])\n', 'f', []).actual).toEqual([[1, 'a'], [[], [2]]]);
+    // Same value as the list form: the judge cannot tell them apart.
+    expect(run('def f():\n    return [("a", "b"), ("c",)]\n', 'f', []).actual).toEqual(
+      run('def f():\n    return [["a", "b"], ["c"]]\n', 'f', []).actual,
+    );
+  });
+
+  it('a float with an integer value arrives as that number, and a bool stays a bool', () => {
+    expect(run('def f():\n    return [2.0, 2, -0.0, 1.5, True, 1, False, 0]\n', 'f', []).actual).toEqual(
+      [2, 2, -0, 1.5, true, 1, false, 0],
+    );
+  });
+
   it('captures what the code prints, apart from the return value', () => {
     const out = run('def f(x):\n    print("debug", x)\n    return x\n', 'f', [3]);
     expect(out).toMatchObject({ ok: true, actual: 3, stdout: 'debug 3\n' });
