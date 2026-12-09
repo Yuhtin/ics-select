@@ -7,6 +7,7 @@ import { topKFrequentElements } from './top-k-frequent-elements';
 import { twoSum } from './two-sum';
 import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
+import { validParentheses } from './valid-parentheses';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -17,4 +18,5 @@ export const PROBLEMS: ProblemSeed[] = [
   containsDuplicate,
   validPalindrome,
   bestTimeToBuyAndSellStock,
+  validParentheses,
 ];
