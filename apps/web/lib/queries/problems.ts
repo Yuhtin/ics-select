@@ -1,5 +1,5 @@
 'use client';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type {
   ComparisonMode,
   JsonValue,
@@ -34,7 +34,7 @@ export type ProblemDto = {
 
 export function useProblem(slug: string) {
   return useQuery({
-    queryKey: ['problems', slug],
+    queryKey: problemKeys.detail(slug),
     queryFn: () => apiFetch<ProblemDto>(`/problems/${encodeURIComponent(slug)}`),
     enabled: !!slug,
     retry: false,
@@ -90,6 +90,7 @@ const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
   list: ['problem-list'] as const,
+  detail: (slug: string) => ['problems', slug] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
@@ -163,4 +164,15 @@ export function sendProblemActivity(slug: string, seconds: number, final = false
     body: JSON.stringify({ seconds }),
     keepalive: final,
   });
+}
+
+/**
+ * Adds the seconds of a delivered pulse to the loaded problem, so the page
+ * shows the time the API now holds. Only that problem's own entry changes; a
+ * problem that is not loaded is left alone, and its next load brings the time.
+ */
+export function addDeliveredActivity(queryClient: QueryClient, slug: string, seconds: number): void {
+  queryClient.setQueryData<ProblemDto>(problemKeys.detail(slug), (problem) =>
+    problem ? { ...problem, activeSeconds: (problem.activeSeconds ?? 0) + seconds } : problem,
+  );
 }
