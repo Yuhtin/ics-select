@@ -10,6 +10,7 @@ import {
   type MultiFilterOption,
 } from '../library/multi-filter-combobox';
 import { fuseFilter } from '../../../lib/library/fuse-index';
+import { sortLibraryItems as sortItems } from '../../../lib/library/sort';
 import { BudgetBadge } from './budget-badge';
 import { SectionLabel } from '../../ui/section-label';
 import {
@@ -29,42 +30,6 @@ const DIFFICULTY_OPTIONS: MultiFilterOption[] = [
   { value: 'MEDIUM', label: 'Medium' },
   { value: 'HARD', label: 'Hard' },
 ];
-
-const DIFFICULTY_RANK: Record<string, number> = { EASY: 0, MEDIUM: 1, HARD: 2 };
-
-// When `focusedTopicId` is set (a topic filter is active), use the per-item
-// order under THAT topic — cross-topic items can have different orders in
-// different topics. When unfocused, fall back to the primary topic's order.
-function sortItems(
-  items: AdminLibraryItem[],
-  order: Record<string, number>,
-  focusedTopicId: string | null,
-) {
-  const topicRow = (item: AdminLibraryItem) =>
-    focusedTopicId
-      ? item.topics.find((t) => t.id === focusedTopicId) ??
-        item.topics.find((t) => t.isPrimary) ??
-        item.topics[0]
-      : item.topics.find((t) => t.isPrimary) ?? item.topics[0];
-  return [...items].sort((a, b) => {
-    const aRow = topicRow(a);
-    const bRow = topicRow(b);
-    const aOrder = aRow ? order[aRow.slug] ?? 999 : 999;
-    const bOrder = bRow ? order[bRow.slug] ?? 999 : 999;
-    if (aOrder !== bOrder) return aOrder - bOrder;
-    const aManual = aRow?.order ?? null;
-    const bManual = bRow?.order ?? null;
-    if (aManual !== bManual) {
-      if (aManual === null) return 1;
-      if (bManual === null) return -1;
-      return aManual - bManual;
-    }
-    const aDiff = DIFFICULTY_RANK[a.difficulty] ?? 9;
-    const bDiff = DIFFICULTY_RANK[b.difficulty] ?? 9;
-    if (aDiff !== bDiff) return aDiff - bDiff;
-    return a.title.localeCompare(b.title);
-  });
-}
 
 type ItemMark =
   | { kind: 'mastered' } // hide
