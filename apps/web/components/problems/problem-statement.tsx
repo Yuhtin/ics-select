@@ -47,11 +47,24 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
+// Shown with the examples when the judge ignores order: each example lists one
+// of the accepted orders.
+const ORDER_NOTE: Partial<Record<ProblemDto['comparison'], string>> = {
+  ANY_ORDER_OUTER: 'The output list is accepted in any order.',
+  ANY_ORDER_NESTED: 'The output is accepted in any order, in the outer list and inside each inner list.',
+};
+
 export function ProblemStatement({ problem }: { problem: ProblemDto }) {
+  const orderNote = ORDER_NOTE[problem.comparison];
   return (
     <article aria-label="Statement" className="min-w-0 space-y-8">
       <StatementBody source={problem.statement} />
       <section aria-label="Examples" className="space-y-3">
+        {orderNote && (
+          <p data-testid="order-note" className="font-sans text-sm text-fg-mute">
+            {orderNote}
+          </p>
+        )}
         {problem.examples.map((ex, i) => (
           <div key={i} data-testid="problem-example" className="rounded-card border border-border-token bg-surface p-4">
             <h3 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Example {i + 1}</h3>
