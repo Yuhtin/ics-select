@@ -8,6 +8,7 @@ import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { twoSum } from './two-sum';
+import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
 import { validParentheses } from './valid-parentheses';
@@ -25,4 +26,5 @@ export const PROBLEMS: ProblemSeed[] = [
   plusOne,
   longestConsecutiveSequence,
   containerWithMostWater,
+  twoSumII,
 ];
