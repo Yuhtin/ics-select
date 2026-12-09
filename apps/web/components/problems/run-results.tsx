@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { AlertTriangle, CheckCircle2, Clock, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Clock, XCircle, type LucideIcon } from 'lucide-react';
 import {
   CASE_TIME_LIMIT_MS,
   VERDICT_LABELS,
@@ -16,6 +16,7 @@ const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: s
   WRONG_ANSWER: { icon: XCircle, text: 'text-danger', border: 'border-danger' },
   RUNTIME_ERROR: { icon: AlertTriangle, text: 'text-danger', border: 'border-danger' },
   TIME_LIMIT_EXCEEDED: { icon: Clock, text: 'text-warn', border: 'border-warn' },
+  CONSTRAINT_VIOLATED: { icon: Ban, text: 'text-danger', border: 'border-danger' },
 };
 
 const STATUS_LABEL: Record<CaseStatus, string> = {
@@ -24,6 +25,7 @@ const STATUS_LABEL: Record<CaseStatus, string> = {
   WRONG_ANSWER: VERDICT_LABELS.WRONG_ANSWER,
   RUNTIME_ERROR: VERDICT_LABELS.RUNTIME_ERROR,
   TIME_LIMIT_EXCEEDED: VERDICT_LABELS.TIME_LIMIT_EXCEEDED,
+  CONSTRAINT_VIOLATED: VERDICT_LABELS.CONSTRAINT_VIOLATED,
 };
 
 function Field({ label, children }: { label: string; children: string }) {
@@ -75,6 +77,11 @@ function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgeme
         >
           {result.error}
         </pre>
+      )}
+      {status === 'CONSTRAINT_VIOLATED' && result.error && (
+        <p data-testid="case-violation" className="mt-3 rounded-input bg-danger-soft p-3 font-sans text-sm leading-relaxed text-fg">
+          {result.error}
+        </p>
       )}
       {status === 'TIME_LIMIT_EXCEEDED' && (
         <p className="mt-3 font-sans text-sm text-fg-soft">

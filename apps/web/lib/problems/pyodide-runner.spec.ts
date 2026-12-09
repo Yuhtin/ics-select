@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRequest } from '@ics-select/shared';
-import { PyodideRunner, RunnerUnavailableError } from './pyodide-runner';
+import { PyodideRunner, RunnerUnavailableError, toDriverConstraints } from './pyodide-runner';
 import type { RunMessage, SandboxMessage, TransportFactory } from './sandbox-transport';
 
 class FakeTransport {
@@ -55,7 +55,9 @@ describe('PyodideRunner', () => {
 
     transports[0].emit({ type: 'ready' });
     await settle();
-    expect(transports[0].posted).toEqual([{ type: 'run', id: 1, code: 'def f(x): return x', functionName: 'f', args: [1] }]);
+    expect(transports[0].posted).toEqual([
+      { type: 'run', id: 1, code: 'def f(x): return x', functionName: 'f', args: [1], constraints: null },
+    ]);
 
     transports[0].answer(1, { stdout: 'hi\n' });
     await settle();
@@ -228,5 +230,55 @@ describe('PyodideRunner', () => {
     expect(transports[0].disposed).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
     expect(transports).toHaveLength(1);
+  });
+});
+
+describe('problem constraints', () => {
+  const noDivision = { kind: 'operator' as const, names: ['Div'], message: 'No division.' };
+  const params = [{ name: 'nums', type: 'list[int]' }, { name: 'k', type: 'int' }];
+
+  it('toDriverConstraints is null for a problem that declares no rule', () => {
+    expect(toDriverConstraints({ functionName: 'f', params })).toBeNull();
+    expect(toDriverConstraints({ functionName: 'f', params, constraints: null })).toBeNull();
+    expect(toDriverConstraints({ functionName: 'f', params, constraints: { forbidden: [], immutableParams: [] } })).toBeNull();
+  });
+
+  it('toDriverConstraints keeps the forbidden rules and resolves protected params to argument positions', () => {
+    expect(
+      toDriverConstraints({ functionName: 'f', params, constraints: { forbidden: [noDivision], immutableParams: ['k', 'nums'] } }),
+    ).toEqual({ forbidden: [noDivision], immutableArgs: [{ index: 1, name: 'k' }, { index: 0, name: 'nums' }] });
+    expect(toDriverConstraints({ functionName: 'f', params, constraints: { immutableParams: ['nums'] } })).toEqual({
+      forbidden: [],
+      immutableArgs: [{ index: 0, name: 'nums' }],
+    });
+  });
+
+  it('sends the constraints with every case', async () => {
+    const { runner, transports } = setup();
+    const problem = { functionName: 'f', params, constraints: { forbidden: [noDivision], immutableParams: ['nums'] } };
+    const run = runner.run(request([[[1], 0], [[2], 0]], { problem }));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(1);
+    await settle();
+    transports[0].answer(2);
+    await run;
+    const sent = { forbidden: [noDivision], immutableArgs: [{ index: 0, name: 'nums' }] };
+    expect(transports[0].posted.map((m) => m.constraints)).toEqual([sent, sent]);
+  });
+
+  it('a violation ends the run: the case carries the rule message and the remaining cases are not executed', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1], [2]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(null, { ok: false, violation: 'No division. (line 2)' });
+    await expect(run).resolves.toEqual([
+      { actual: null, stdout: '', error: null, timedOut: false, elapsedMs: 2, violation: 'No division. (line 2)' },
+    ]);
+    expect(transports[0].posted).toHaveLength(1);
+    expect(transports[0].disposed).toBe(false); // the interpreter is reused
   });
 });

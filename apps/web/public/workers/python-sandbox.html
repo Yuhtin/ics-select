@@ -10,7 +10,7 @@
       // <iframe sandbox="allow-scripts">, so it runs in its own opaque origin
       // and exchanges messages with the page only through postMessage.
       //
-      // page -> here : { type: 'run', id, code, functionName, args }
+      // page -> here : { type: 'run', id, code, functionName, args, constraints }
       // here -> page : whatever the worker posts, plus { type: 'worker-error', message }
 
       // location.origin is opaque here; the document URL still names the app.
@@ -42,8 +42,8 @@
 
       addEventListener('message', (event) => {
         if (event.source !== parent || event.origin !== APP_ORIGIN || !isRun(event.data)) return;
-        const { id, code, functionName, args } = event.data;
-        worker.postMessage({ id, code, functionName, args });
+        const { id, code, functionName, args, constraints } = event.data;
+        worker.postMessage({ id, code, functionName, args, constraints });
       });
     </script>
   </body>

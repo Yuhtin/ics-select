@@ -633,6 +633,9 @@ model Problem {
   hints               Json              @default("[]")
   solutionCode        String
   solutionExplanation String
+  // Optional rules the judge enforces besides the output: forbidden code
+  // constructs and params the function must not modify (ProblemConstraints).
+  constraints         Json?
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 

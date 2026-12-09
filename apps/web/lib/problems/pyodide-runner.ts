@@ -1,6 +1,14 @@
-import { CASE_TIME_LIMIT_MS, type CaseExecution, type CodeRunner, type JsonValue, type RunRequest } from '@ics-select/shared';
+import {
+  CASE_TIME_LIMIT_MS,
+  type CaseExecution,
+  type CodeRunner,
+  type JsonValue,
+  type ProblemSignature,
+  type RunRequest,
+} from '@ics-select/shared';
 import {
   createSandboxTransport,
+  type DriverConstraints,
   type RunnerTransport,
   type SandboxMessage,
   type TransportFactory,
@@ -39,6 +47,15 @@ interface Session {
 
 const failure = (error: string): CaseExecution => ({ actual: null, stdout: '', error, timedOut: false, elapsedMs: 0 });
 
+/** The problem's constraints in the driver's terms, or null when it declares none. */
+export function toDriverConstraints({ params, constraints }: ProblemSignature): DriverConstraints | null {
+  const forbidden = constraints?.forbidden ?? [];
+  const immutableArgs = (constraints?.immutableParams ?? [])
+    .map((name) => ({ index: params.findIndex((p) => p.name === name), name }))
+    .filter((arg) => arg.index >= 0);
+  return forbidden.length || immutableArgs.length ? { forbidden, immutableArgs } : null;
+}
+
 /**
  * CodeRunner backed by CPython in a sandboxed frame. The interpreter is
  * created on first use and reused across runs. When a case exceeds the time
@@ -76,10 +93,11 @@ export class PyodideRunner implements CodeRunner {
 
   private async runAll(request: RunRequest): Promise<CaseExecution[]> {
     const results: CaseExecution[] = [];
+    const constraints = toDriverConstraints(request.problem);
     for (const [index, c] of request.cases.entries()) {
-      const execution = await this.runCase(request, c.args);
+      const execution = await this.runCase(request, c.args, constraints);
       results.push(execution);
-      if (execution.timedOut || execution.error !== null || request.stopWhen?.(execution, index)) break;
+      if (execution.timedOut || execution.error !== null || execution.violation || request.stopWhen?.(execution, index)) break;
     }
     return results;
   }
@@ -124,12 +142,14 @@ export class PyodideRunner implements CodeRunner {
       case 'result': {
         const pending = session.pending;
         if (!pending || pending.id !== message.id) return;
+        const violation = message.violation ?? null;
         const execution: CaseExecution = {
           actual: message.actual,
           stdout: message.stdout,
-          error: message.ok ? null : (message.error ?? 'Unknown error'),
+          error: message.ok || violation !== null ? null : (message.error ?? 'Unknown error'),
           timedOut: false,
           elapsedMs: Math.round(message.elapsedMs),
+          ...(violation !== null && { violation }),
         };
         if (message.fatal) {
           this.close(session, 'The interpreter stopped.', execution);
@@ -160,7 +180,11 @@ export class PyodideRunner implements CodeRunner {
     }
   }
 
-  private async runCase(request: RunRequest, args: JsonValue[]): Promise<CaseExecution> {
+  private async runCase(
+    request: RunRequest,
+    args: JsonValue[],
+    constraints: DriverConstraints | null,
+  ): Promise<CaseExecution> {
     const session = this.ensureSession();
     await session.ready;
     if (session.closed) return failure('The run was stopped.');
@@ -180,7 +204,14 @@ export class PyodideRunner implements CodeRunner {
         this.prepare();
       }, this.timeLimitMs);
       session.pending = { id, timer, finish };
-      session.transport.post({ type: 'run', id, code: request.code, functionName: request.problem.functionName, args });
+      session.transport.post({
+        type: 'run',
+        id,
+        code: request.code,
+        functionName: request.problem.functionName,
+        args,
+        constraints,
+      });
     });
   }
 }

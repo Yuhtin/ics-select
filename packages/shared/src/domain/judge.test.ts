@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { judge, judgeCase, outputsMatch, type CaseExecution } from './judge';
+import { judge, judgeCase, outputsMatch, parseProblemConstraints, type CaseExecution } from './judge';
 
 const ok = (actual: unknown, o: Partial<CaseExecution> = {}): CaseExecution => ({
   actual: actual as CaseExecution['actual'], stdout: '', error: null, timedOut: false, elapsedMs: 1, ...o,
 });
 const failed = (error: string): CaseExecution => ok(null, { error });
 const timedOut = (): CaseExecution => ok(null, { timedOut: true, elapsedMs: 10_000 });
+const violated = (violation: string, o: Partial<CaseExecution> = {}): CaseExecution => ok(null, { violation, ...o });
 const cases = (...expected: unknown[]) => expected.map((e) => ({ expected: e as CaseExecution['actual'] }));
 
 describe('outputsMatch (EXACT)', () => {
@@ -255,6 +256,8 @@ describe('judgeCase', () => {
     ['WRONG_ANSWER', ok([1, 0])],
     ['RUNTIME_ERROR', failed('ValueError: x')],
     ['TIME_LIMIT_EXCEEDED', timedOut()],
+    ['CONSTRAINT_VIOLATED', violated('This problem does not allow the / operator.')],
+    ['PASSED', ok([0, 1], { violation: null })],
     ['RUNTIME_ERROR', undefined],
   ] as const)('is %s', (status, execution) => {
     expect(judgeCase([0, 1], execution, 'EXACT')).toBe(status);
@@ -301,6 +304,31 @@ describe('judge', () => {
     expect(j.verdict).toBe('TIME_LIMIT_EXCEEDED');
   });
 
+  it('is CONSTRAINT_VIOLATED with the rule message when the code breaks a rule before running', () => {
+    const message = 'This problem does not allow the / operator. (line 3)';
+    const j = judge(cases(1, 2, 3), [violated(message)], 'EXACT');
+    expect(j.verdict).toBe('CONSTRAINT_VIOLATED');
+    expect(j).toMatchObject({ passed: 0, total: 3, failedIndex: 0 });
+    expect(j.cases.map((c) => c.status)).toEqual(['CONSTRAINT_VIOLATED', 'NOT_RUN', 'NOT_RUN']);
+    expect(j.cases[0]).toMatchObject({ error: message, actual: null });
+  });
+
+  it('is CONSTRAINT_VIOLATED at the case that modified a protected argument, even with the right output', () => {
+    const message = "This problem does not allow modifying the argument 'nums'.";
+    const j = judge(cases(1, 2, 3), [ok(1), { ...ok(2), violation: message }, ok(3)], 'EXACT');
+    expect(j.verdict).toBe('CONSTRAINT_VIOLATED');
+    expect(j).toMatchObject({ passed: 1, failedIndex: 1 });
+    expect(j.cases.map((c) => c.status)).toEqual(['PASSED', 'CONSTRAINT_VIOLATED', 'NOT_RUN']);
+    expect(j.cases[1].error).toBe(message);
+  });
+
+  it('a timeout wins over a violation, and a violation wins over an error on the same case', () => {
+    expect(judgeCase(1, violated('rule', { timedOut: true }), 'EXACT')).toBe('TIME_LIMIT_EXCEEDED');
+    const j = judge(cases(1), [violated('rule', { error: 'ValueError: x' })], 'EXACT');
+    expect(j.verdict).toBe('CONSTRAINT_VIOLATED');
+    expect(j.cases[0].error).toBe('rule');
+  });
+
   it('a missing execution before any failure is a RUNTIME_ERROR', () => {
     const j = judge(cases(1, 2), [ok(1)], 'EXACT');
     expect(j.verdict).toBe('RUNTIME_ERROR');
@@ -323,5 +351,35 @@ describe('judge', () => {
 
   it('no cases is ACCEPTED with zero totals', () => {
     expect(judge([], [], 'EXACT')).toMatchObject({ verdict: 'ACCEPTED', passed: 0, total: 0 });
+  });
+});
+
+describe('parseProblemConstraints', () => {
+  const rule = { kind: 'operator', names: ['Div'], message: 'No division.' };
+
+  it.each([
+    [{}],
+    [{ forbidden: [] }],
+    [{ forbidden: [rule], immutableParams: ['nums'] }],
+    [{ immutableParams: [] }],
+  ])('returns %j as is', (value) => {
+    expect(parseProblemConstraints(value)).toBe(value);
+  });
+
+  it.each([
+    [null],
+    [undefined],
+    ['rules'],
+    [[rule]],
+    [{ forbidden: rule }],
+    [{ forbidden: [{ ...rule, kind: 'keyword' }] }],
+    [{ forbidden: [{ ...rule, names: 'Div' }] }],
+    [{ forbidden: [{ ...rule, names: [1] }] }],
+    [{ forbidden: [{ kind: 'operator', names: ['Div'] }] }],
+    [{ forbidden: [null] }],
+    [{ immutableParams: 'nums' }],
+    [{ forbidden: [rule], immutableParams: [0] }],
+  ])('returns null for %j', (value) => {
+    expect(parseProblemConstraints(value)).toBeNull();
   });
 });

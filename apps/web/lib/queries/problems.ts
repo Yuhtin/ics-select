@@ -1,6 +1,6 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
-import type { ComparisonMode, JsonValue, ProblemLanguage, ProblemParam } from '@ics-select/shared';
+import type { ComparisonMode, JsonValue, ProblemConstraints, ProblemLanguage, ProblemParam } from '@ics-select/shared';
 import { apiFetch } from '../api/client';
 
 export type ProblemDto = {
@@ -13,6 +13,7 @@ export type ProblemDto = {
   returnType: string;
   starterCode: string;
   comparison: ComparisonMode;
+  constraints?: ProblemConstraints | null;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
   sourceUrl: string | null;
   examples: { args: JsonValue[]; expected: JsonValue }[];

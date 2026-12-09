@@ -48,7 +48,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       const executions = await getCodeRunner().run({
         code: code.current,
         language: problem.language,
-        problem: { functionName: problem.functionName, params: problem.params },
+        problem: {
+          functionName: problem.functionName,
+          params: problem.params,
+          ...(problem.constraints && { constraints: problem.constraints }),
+        },
         cases: problem.examples.map((e) => ({ args: e.args })),
         // Nothing runs past the first case that does not pass.
         stopWhen: (execution, index) =>

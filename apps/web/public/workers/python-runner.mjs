@@ -6,10 +6,10 @@
 // owns the time limit and discards the sandbox when a case exceeds it.
 //
 // Protocol
-//   in : { id, code, functionName, args }
+//   in : { id, code, functionName, args, constraints }
 //   out: { type: 'ready' }
 //        { type: 'init-error', message }
-//        { type: 'result', id, ok, actual, error, stdout, elapsedMs, fatal }
+//        { type: 'result', id, ok, actual, error, violation, stdout, elapsedMs, fatal }
 
 import { PYODIDE_INDEX_URL } from '../pyodide/index.mjs';
 import { installDriver } from './python-driver.mjs';
@@ -25,7 +25,7 @@ runCase.then(
 );
 
 self.onmessage = async (event) => {
-  const { id, code, functionName, args } = event.data;
+  const { id, code, functionName, args, constraints } = event.data;
   let run;
   try {
     run = await runCase;
@@ -34,7 +34,7 @@ self.onmessage = async (event) => {
   }
   const started = performance.now();
   try {
-    const outcome = run(code, functionName, args);
+    const outcome = run(code, functionName, args, constraints ?? null);
     self.postMessage({ type: 'result', id, ...outcome, elapsedMs: performance.now() - started, fatal: false });
   } catch (err) {
     // The interpreter itself failed (not a Python exception). The page
@@ -45,6 +45,7 @@ self.onmessage = async (event) => {
       ok: false,
       actual: null,
       error: String(err?.message ?? err),
+      violation: null,
       stdout: '',
       elapsedMs: performance.now() - started,
       fatal: true,
