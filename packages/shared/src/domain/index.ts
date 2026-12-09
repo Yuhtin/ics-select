@@ -6,3 +6,4 @@ export * from './scheduling.js';
 export * from './opportunity.js';
 export * from './judge.js';
 export * from './bounded-json.js';
+export * from './submission.js';
