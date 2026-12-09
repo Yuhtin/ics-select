@@ -5,11 +5,14 @@ import {
   type CodeRunner,
   type JsonValue,
   type ProblemSignature,
+  type RunPhase,
   type RunRequest,
 } from '@ics-select/shared';
 import {
   createSandboxTransport,
+  withinOutputLimit,
   type DriverConstraints,
+  type OutputStream,
   type RunnerTransport,
   type SandboxMessage,
   type TransportFactory,
@@ -35,6 +38,8 @@ interface PendingCase {
   id: number;
   timer: ReturnType<typeof setTimeout>;
   finish: (execution: CaseExecution) => void;
+  /** What the case wrote so far, as the sandbox reported it while the case ran. */
+  written: Record<OutputStream, { text: string; truncated: boolean }>;
 }
 
 interface Session {
@@ -92,17 +97,27 @@ export class PyodideRunner implements CodeRunner {
   }
 
   run(request: RunRequest): Promise<CaseExecution[]> {
+    // Each phase is reported once, when the run enters it.
+    let current: RunPhase | null = null;
+    const report = (phase: RunPhase) => {
+      if (phase === current) return;
+      current = phase;
+      request.onPhase?.(phase);
+    };
+    // Reported before this call returns, so the caller knows from the start
+    // whether the run begins by waiting for the interpreter.
+    report(this.session?.loaded ? 'running' : 'loading');
     // One run at a time: the interpreter executes a single case per message.
-    const next = this.queue.then(() => this.runAll(request));
+    const next = this.queue.then(() => this.runAll(request, report));
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  private async runAll(request: RunRequest): Promise<CaseExecution[]> {
+  private async runAll(request: RunRequest, report: (phase: RunPhase) => void): Promise<CaseExecution[]> {
     const results: CaseExecution[] = [];
     const constraints = toDriverConstraints(request.problem);
     for (const [index, c] of request.cases.entries()) {
-      const execution = await this.runCase(request, c.args, constraints);
+      const execution = await this.runCase(request, c.args, constraints, report);
       results.push(execution);
       if (execution.aborted || execution.timedOut || execution.error !== null || execution.violation || request.stopWhen?.(execution, index)) break;
     }
@@ -141,6 +156,15 @@ export class PyodideRunner implements CodeRunner {
         session.settleReady?.resolve();
         session.settleReady = null;
         return;
+      case 'output': {
+        const written = session.pending?.id === message.id ? session.pending.written[message.stream] : null;
+        // A stream that is full takes no more text.
+        if (!written || written.truncated) return;
+        const { text, cut } = withinOutputLimit(written.text + message.text);
+        written.text = text;
+        written.truncated = cut;
+        return;
+      }
       case 'init-error':
       case 'worker-error': {
         const midRun = session.pending !== null;
@@ -159,6 +183,7 @@ export class PyodideRunner implements CodeRunner {
             stderr: message.stderr,
             stdoutTruncated: message.stdoutTruncated,
             stderrTruncated: message.stderrTruncated,
+            outputUnavailable: message.outputUnavailable,
             errorLine: message.line,
             errorTrace: message.trace,
           }),
@@ -202,29 +227,40 @@ export class PyodideRunner implements CodeRunner {
     request: RunRequest,
     args: JsonValue[],
     constraints: DriverConstraints | null,
+    report: (phase: RunPhase) => void,
   ): Promise<CaseExecution> {
     const session = this.ensureSession();
     // Only a run that has to wait for the interpreter reports the wait.
-    if (!session.loaded) request.onPhase?.('loading');
+    if (!session.loaded) report('loading');
     await session.ready;
     if (session.closed) return failure('The run was stopped.');
-    request.onPhase?.('running');
+    report('running');
     const id = this.nextId++;
 
     return new Promise<CaseExecution>((finish) => {
+      const written: PendingCase['written'] = {
+        stdout: { text: '', truncated: false },
+        stderr: { text: '', truncated: false },
+      };
       const timer = setTimeout(() => {
         // The case is still running: discard the sandbox and start loading a
-        // replacement so the next run is ready sooner.
+        // replacement so the next run is ready sooner. The case keeps what it
+        // had written by the last report of the sandbox.
         this.close(session, 'Time limit exceeded.', {
           actual: null,
-          stdout: '',
+          ...caseOutput({
+            stdout: written.stdout.text,
+            stderr: written.stderr.text,
+            stdoutTruncated: written.stdout.truncated,
+            stderrTruncated: written.stderr.truncated,
+          }),
           error: null,
           timedOut: true,
           elapsedMs: this.timeLimitMs,
         });
         this.prepare();
       }, this.timeLimitMs);
-      session.pending = { id, timer, finish };
+      session.pending = { id, timer, finish, written };
       session.transport.post({
         type: 'run',
         id,
