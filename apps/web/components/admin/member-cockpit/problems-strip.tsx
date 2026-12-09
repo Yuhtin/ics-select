@@ -60,7 +60,7 @@ export function ProblemsStrip({ data }: { data: MemberProblemsResponse }) {
       </div>
       {range === '7d' && (
         <p data-testid="problems-time-note" className="border-t border-border-token px-5 py-2.5 font-sans text-xs text-fg-mute">
-          Time on problems has no daily history: it is shown as the cycle total.
+          Problems hours: time on problems touched in the last 7 days.
         </p>
       )}
     </section>

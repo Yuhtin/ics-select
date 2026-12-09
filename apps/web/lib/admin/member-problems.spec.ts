@@ -81,6 +81,8 @@ describe('labels', () => {
       expect(TONE_TEXT[READING_LABEL[reading].tone]).toMatch(/^text-outcome-/);
     }
     for (const outcome of ITEM_OUTCOMES) expect(TONE_TEXT[ITEM_OUTCOME_LABEL[outcome].tone]).toMatch(/^text-outcome-/);
+    // A skipped item has its own colour: it is not shown as studied.
+    expect(TONE_TEXT[ITEM_OUTCOME_LABEL.SKIPPED.tone]).toBe('text-outcome-skipped');
   });
 
   it('counts the topics whose reading asks for attention', () => {

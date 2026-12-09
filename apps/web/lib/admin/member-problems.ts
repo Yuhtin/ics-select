@@ -1,13 +1,14 @@
 import { ATTENTION_READINGS, type ItemOutcome, type TopicReading } from '@ics-select/shared';
 
 /** The outcome tokens of the design system, as text classes. */
-export type OutcomeTone = 'done-easy' | 'done-hard' | 'doubts' | 'stuck' | 'pending';
+export type OutcomeTone = 'done-easy' | 'done-hard' | 'doubts' | 'stuck' | 'skipped' | 'pending';
 
 export const TONE_TEXT: Record<OutcomeTone, string> = {
   'done-easy': 'text-outcome-done-easy',
   'done-hard': 'text-outcome-done-hard',
   doubts: 'text-outcome-doubts',
   stuck: 'text-outcome-stuck',
+  skipped: 'text-outcome-skipped',
   pending: 'text-outcome-pending',
 };
 
@@ -54,7 +55,7 @@ export const ITEM_OUTCOME_LABEL: Record<ItemOutcome, { label: string; tone: Outc
   DONE_HARD: { label: 'Got it (hard)', tone: 'done-hard' },
   DOUBTS: { label: 'Had doubts', tone: 'doubts' },
   STUCK: { label: 'Stuck', tone: 'stuck' },
-  SKIPPED: { label: 'Skipped', tone: 'done-easy' },
+  SKIPPED: { label: 'Skipped', tone: 'skipped' },
   PENDING: { label: 'Not yet', tone: 'pending' },
 };
 

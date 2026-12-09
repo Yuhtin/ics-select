@@ -31,7 +31,10 @@ const CodeViewer = dynamic(() => import('../../problems/code-viewer'), {
 
 const COLUMNS = 9;
 const TH = 'px-5 py-2.5 font-sans text-xs font-medium text-fg-mute whitespace-nowrap border-y border-border-token';
-const TD = 'px-5 py-3 font-sans text-sm text-fg';
+const TD = 'px-5 py-3 font-sans text-sm text-fg border-b border-border-token';
+/** The topic column stays in place while the table scrolls sideways. */
+const STICKY = 'sticky left-0 z-10 border-r border-border-token';
+const EARLIER_TIME = 'Includes time from before this cycle';
 const NUM = 'text-right tabular-nums whitespace-nowrap';
 const DASH = '—';
 
@@ -105,6 +108,15 @@ function SubmissionCode({ problem }: { problem: MemberProblemsTopicProblem }) {
   );
 }
 
+/** Marks a time that includes time from before the cycle. */
+function EarlierMark() {
+  return (
+    <abbr title={EARLIER_TIME} className="ml-0.5 text-fg-mute no-underline">
+      *
+    </abbr>
+  );
+}
+
 function TopicDetail({ topic }: { topic: MemberProblemsTopic }) {
   const [openSlug, setOpenSlug] = useState<string | null>(null);
   const open = topic.problems.find((p) => p.slug === openSlug && p.code) ?? null;
@@ -131,7 +143,7 @@ function TopicDetail({ topic }: { topic: MemberProblemsTopic }) {
                     return (
                       <tr key={item.planItemId}>
                         <td className={inner}>{item.title}</td>
-                        <td className={clsx(inner, NUM)}>{item.minutes} min</td>
+                        <td className={clsx(inner, NUM, item.outcome === 'SKIPPED' && 'text-fg-mute')}>{item.minutes} min</td>
                         <td className={clsx(inner, 'text-right')}><TonePill tone={outcome.tone}>{outcome.label}</TonePill></td>
                       </tr>
                     );
@@ -153,7 +165,7 @@ function TopicDetail({ topic }: { topic: MemberProblemsTopic }) {
             </p>
           </div>
           {topic.problems.length === 0 ? (
-            <p className="border-t border-border-token px-5 py-3 font-sans text-xs text-fg-mute">No problem of this topic was opened.</p>
+            <p className="border-t border-border-token px-5 py-3 font-sans text-xs text-fg-mute">No problem of this topic in this range.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse">
@@ -179,7 +191,10 @@ function TopicDetail({ topic }: { topic: MemberProblemsTopic }) {
                       <tr key={p.slug} data-testid="topic-problem-row">
                         <td className={inner}>{p.title}</td>
                         <td className={clsx(inner, NUM)}>{p.submissions}</td>
-                        <td className={clsx(inner, NUM)}>{problemTime(p)}</td>
+                        <td className={clsx(inner, NUM)}>
+                          {problemTime(p)}
+                          {p.includesEarlierTime && <EarlierMark />}
+                        </td>
                         <td className={inner}><TonePill tone={result.tone}>{result.label}</TonePill></td>
                         <td className={clsx(inner, 'text-right')}>
                           {p.code && (
@@ -199,6 +214,11 @@ function TopicDetail({ topic }: { topic: MemberProblemsTopic }) {
                 </tbody>
               </table>
             </div>
+          )}
+          {topic.includesEarlierTime && (
+            <p data-testid="earlier-time-note" className="border-t border-border-token px-5 py-2.5 font-sans text-xs text-fg-mute">
+              * {EARLIER_TIME.toLowerCase()}
+            </p>
           )}
         </section>
       </div>
@@ -226,7 +246,9 @@ function SidewaysScroller({ children }: { children: ReactNode }) {
 }
 
 export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
-  const { topics, studiedTopicsWithoutProblems: withoutProblems } = data;
+  const { topics, studiedTopicsWithoutProblems: withoutProblems, problemsWithoutTopic: withoutTopic } = data;
+  // A reading uses the whole cycle: the 7-day range has none.
+  const readings = data.range !== '7d';
   const [openTopic, setOpenTopic] = useState<string | null>(null);
   const attention = topicsNeedingAttention(topics);
 
@@ -238,21 +260,27 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
           <p className="font-sans text-xs text-fg-mute">by topic · time on problems counts as study hours</p>
         </div>
         <p className="font-sans text-base text-fg mt-0.5">
-          <span className="font-semibold tabular-nums text-xl">{attention}</span>
-          <span className="text-fg-mute text-sm"> of </span>
+          {readings && (
+            <>
+              <span className="font-semibold tabular-nums text-xl">{attention}</span>
+              <span className="text-fg-mute text-sm"> of </span>
+            </>
+          )}
           <span className="font-semibold tabular-nums text-xl">{topics.length}</span>
-          <span className={clsx('text-sm', attention > 0 ? 'text-outcome-stuck font-medium' : 'text-fg-mute')}>
-            {' '}{topics.length === 1 ? 'topic' : 'topics'} {attention === 1 ? 'needs' : 'need'} attention
+          <span className={clsx('text-sm', readings && attention > 0 ? 'text-outcome-stuck font-medium' : 'text-fg-mute')}>
+            {' '}{topics.length === 1 ? 'topic' : 'topics'}
+            {readings ? ` ${attention === 1 ? 'needs' : 'need'} attention` : ' in the last 7 days'}
           </span>
         </p>
       </div>
 
       {topics.length > 0 && (
         <SidewaysScroller>
-          <table className="w-full min-w-[980px] border-collapse">
+          <table className="w-full min-w-[980px] border-separate border-spacing-0">
             <thead>
               <tr className="text-left">
-                <th scope="col" className={TH}>Topic</th>
+                <th scope="col" className={clsx(TH, STICKY, 'bg-surface')}>Topic</th>
+                <th scope="col" className={TH}>Reading</th>
                 <th
                   scope="col"
                   className={clsx(TH, 'text-right')}
@@ -260,13 +288,22 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
                 >
                   Completed self-study
                 </th>
-                <th scope="col" className={clsx(TH, 'text-right')} title="Active time on the problems of the topic">Problems</th>
+                <th
+                  scope="col"
+                  className={clsx(TH, 'text-right')}
+                  title={
+                    readings
+                      ? 'Active time on the problems of the topic'
+                      : 'Time on problems touched in the last 7 days: a problem counts whole when it was last worked on in the window'
+                  }
+                >
+                  Problems
+                </th>
                 <th scope="col" className={clsx(TH, 'text-right')}>Total hours</th>
                 <th scope="col" className={clsx(TH, 'text-right')}>Solved</th>
                 <th scope="col" className={clsx(TH, 'text-right')} title="Solved problems accepted at the first submission">First try</th>
                 <th scope="col" className={clsx(TH, 'text-right')} title="Median active time up to the first accepted submission">Median time</th>
                 <th scope="col" className={clsx(TH, 'text-right')}>Saw solution first</th>
-                <th scope="col" className={TH}>Reading</th>
               </tr>
             </thead>
             <tbody>
@@ -276,8 +313,8 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
                 const none = t.attempted === 0;
                 return (
                   <Fragment key={t.topicId}>
-                    <tr data-testid="problems-topic-row" className={clsx('border-b border-border-token', isOpen && 'bg-surface-hover')}>
-                      <th scope="row" className={clsx(TD, 'text-left font-semibold')}>
+                    <tr data-testid="problems-topic-row" className={clsx(isOpen && 'bg-surface-hover')}>
+                      <th scope="row" className={clsx(TD, STICKY, 'text-left font-semibold', isOpen ? 'bg-surface-hover' : 'bg-surface')}>
                         <button
                           type="button"
                           aria-expanded={isOpen}
@@ -292,8 +329,14 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
                           {t.label}
                         </button>
                       </th>
+                      <td className={TD}>
+                        {reading ? <TonePill tone={reading.tone} dot>{reading.label}</TonePill> : <span className="text-fg-mute">{DASH}</span>}
+                      </td>
                       <td className={clsx(TD, NUM)}>{formatHours(t.selfStudyMinutes)}</td>
-                      <td className={clsx(TD, NUM)}>{formatHours(secondsToMinutes(t.problemSeconds))}</td>
+                      <td className={clsx(TD, NUM)}>
+                        {formatHours(secondsToMinutes(t.problemSeconds))}
+                        {t.includesEarlierTime && <EarlierMark />}
+                      </td>
                       <td className={clsx(TD, NUM, 'font-semibold')}>
                         {formatHours(t.selfStudyMinutes + secondsToMinutes(t.problemSeconds))}
                       </td>
@@ -306,13 +349,10 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
                         {t.medianSolveSeconds === null ? DASH : formatDuration(t.medianSolveSeconds)}
                       </td>
                       <td className={clsx(TD, NUM)}>{none ? DASH : t.sawSolutionFirst}</td>
-                      <td className={TD}>
-                        {reading ? <TonePill tone={reading.tone} dot>{reading.label}</TonePill> : <span className="text-fg-mute">{DASH}</span>}
-                      </td>
                     </tr>
                     {isOpen && (
-                      <tr className="border-b border-border-token">
-                        <td colSpan={COLUMNS} className="bg-bg-subtle p-0">
+                      <tr>
+                        <td colSpan={COLUMNS} className="border-b border-border-token bg-bg-subtle p-0">
                           <div className="sticky left-0 w-[var(--visible-width,100%)] p-5">
                             <TopicDetail topic={t} />
                           </div>
@@ -333,6 +373,19 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
         </p>
       )}
 
+      {withoutTopic > 0 && (
+        <p data-testid="problems-without-topic" className="px-5 py-3 font-sans text-xs text-fg-mute">
+          {withoutTopic} {withoutTopic === 1 ? 'problem has' : 'problems have'} no topic.
+        </p>
+      )}
+
+      {!readings && (
+        <p data-testid="readings-note" className="border-t border-border-token px-5 py-3 font-sans text-xs text-fg-mute">
+          Readings use the whole cycle
+        </p>
+      )}
+
+      {readings && (
       <details open className="border-t border-border-token">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 font-sans text-xs font-medium text-fg-mute hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform [details[open]_&]:rotate-90" strokeWidth={1.5} />
@@ -347,6 +400,7 @@ export function ProblemsTopicTable({ data }: { data: MemberProblemsResponse }) {
           ))}
         </dl>
       </details>
+      )}
 
       <p className="border-t border-border-token px-5 py-3 font-sans text-xs text-fg-mute">
         Self-reported by the member&apos;s browser
