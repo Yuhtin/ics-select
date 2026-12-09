@@ -9,10 +9,8 @@
 import { PrismaClient } from '@ics-select/prisma';
 import type { Track } from '@ics-select/shared';
 
-const prisma = new PrismaClient();
-
 type TopicSeed = { slug: string; label: string; order: number };
-type ItemSeed = {
+export type ItemSeed = {
   title: string;
   url: string | null;
   description: string | null;
@@ -115,7 +113,9 @@ const TOPICS: TopicSeed[] = [
 // Library items — piloto `sd-caching` (7 items)
 // -----------------------------------------------------------------------------
 
-const ITEMS: ItemSeed[] = [
+// Exported so other scripts can read the authored items; importing this file
+// writes nothing.
+export const ITEMS: ItemSeed[] = [
   {
     title: 'Redis in 100 Seconds',
     url: 'https://www.youtube.com/watch?v=G1rOthIU-uo',
@@ -7152,7 +7152,7 @@ const ITEMS: ItemSeed[] = [
 // Main
 // -----------------------------------------------------------------------------
 
-async function main() {
+async function main(prisma: PrismaClient) {
   const admin = await prisma.user.findFirst({
     where: { role: 'ADMIN' },
     select: { id: true, email: true },
@@ -7236,11 +7236,15 @@ async function main() {
   console.log('Seed complete.');
 }
 
-main()
-  .catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+// The seed runs only when this file is the entry point (`seed:library`).
+if (require.main === module) {
+  const prisma = new PrismaClient();
+  main(prisma)
+    .catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}
