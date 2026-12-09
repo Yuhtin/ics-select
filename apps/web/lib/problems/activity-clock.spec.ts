@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ACTIVITY_FLUSH_WAIT_MS,
   ACTIVITY_IDLE_MS,
+  ACTIVITY_INTERACTIONS,
+  ACTIVITY_MOVE_INTERACTION,
+  ACTIVITY_MOVE_INTERVAL_MS,
   ACTIVITY_PULSE_MAX_SECONDS,
   ACTIVITY_PULSE_SECONDS,
   activeTimeLabel,
+  atMostEvery,
   createActivityClock,
+  settledWithin,
   type ActivityClock,
 } from './activity-clock';
 
@@ -52,10 +58,16 @@ describe('activity clock', () => {
     vi.useRealTimers();
   });
 
-  it('keeps the rule of the ticket: idle after 2 minutes, a pulse every 30 seconds, 60 at most', () => {
-    expect(ACTIVITY_IDLE_MS).toBe(120_000);
+  it('keeps the rule: idle after 5 minutes, a pulse every 30 seconds, 60 at most', () => {
+    expect(ACTIVITY_IDLE_MS).toBe(300_000);
     expect(ACTIVITY_PULSE_SECONDS).toBe(30);
     expect(ACTIVITY_PULSE_MAX_SECONDS).toBe(60);
+  });
+
+  it('takes typing, clicking, scrolling, touching and moving the pointer as interactions', () => {
+    expect([...ACTIVITY_INTERACTIONS]).toEqual(['keydown', 'pointerdown', 'scroll', 'wheel', 'touchstart']);
+    expect(ACTIVITY_MOVE_INTERACTION).toBe('pointermove');
+    expect(ACTIVITY_MOVE_INTERVAL_MS).toBe(1_000);
   });
 
   it('counts nothing before the first interaction', async () => {
@@ -76,28 +88,38 @@ describe('activity clock', () => {
     expect(delivered).toEqual([30, 30, 30]);
   });
 
-  it('stops counting 2 minutes after the last interaction, until the next one', async () => {
+  it('stops counting 5 minutes after the last interaction, until the next one', async () => {
     start();
     clock.interact();
-    await seconds(900);
-    // Two minutes of activity, then nothing for the rest of the quarter of an hour.
-    expect(total()).toBe(120);
-    expect(sent).toHaveLength(4);
+    await seconds(1800);
+    // Five minutes of activity, then nothing for the rest of the half hour.
+    expect(total()).toBe(300);
+    expect(sent).toHaveLength(10);
 
     clock.interact();
     await seconds(31);
-    expect(total()).toBe(150);
+    expect(total()).toBe(330);
+  });
+
+  it('keeps counting through 4 minutes of reading with no interaction', async () => {
+    start();
+    clock.interact();
+    await seconds(240);
+    clock.interact();
+    await seconds(60);
+    clock.stop();
+    expect(total()).toBe(300);
   });
 
   it('counts the time up to the idle limit when the next interaction comes later', async () => {
     start();
     clock.interact();
-    await seconds(119);
+    await seconds(299);
     clock.interact();
-    await seconds(122);
+    await seconds(302);
     clock.stop();
-    // 119 seconds, then 2 more minutes from the second interaction; the last 2 seconds were idle.
-    expect(total()).toBe(239);
+    // 299 seconds, then 5 more minutes from the second interaction; the last 2 seconds were idle.
+    expect(total()).toBe(599);
   });
 
   it('leaves out a stretch during which the page was not running', async () => {
@@ -127,15 +149,15 @@ describe('activity clock', () => {
     expect(sent).toEqual([{ seconds: 30, final: false }]);
   });
 
-  it('resumes when the document is shown again within 2 minutes of the last interaction', async () => {
+  it('resumes when the document is shown again within 5 minutes of the last interaction', async () => {
     start();
     clock.interact();
     await seconds(10);
     clock.setVisible(false);
-    await seconds(60);
+    await seconds(240);
     clock.setVisible(true);
-    // 50 seconds are left of the two minutes that started with the interaction.
-    await seconds(600);
+    // 50 seconds are left of the five minutes that started with the interaction.
+    await seconds(900);
     clock.stop();
     expect(total()).toBe(60);
   });
@@ -143,7 +165,7 @@ describe('activity clock', () => {
   it('counts nothing when it starts with the document hidden', async () => {
     start(false);
     clock.interact();
-    await seconds(300);
+    await seconds(600);
     clock.stop();
     expect(sent).toEqual([]);
   });
@@ -175,9 +197,9 @@ describe('activity clock', () => {
   it('flush sends what was counted and the clock goes on', async () => {
     start();
     await work(12);
-    clock.flush();
-    expect(sent).toEqual([{ seconds: 12, final: true }]);
-    clock.flush();
+    void clock.flush();
+    expect(sent).toEqual([{ seconds: 12, final: false }]);
+    void clock.flush();
     expect(sent).toHaveLength(1);
     await work(35);
     // The next pulse carries every whole second counted since the flush.
@@ -193,9 +215,84 @@ describe('activity clock', () => {
     clock.interact();
     clock.setVisible(true);
     await seconds(300);
-    clock.flush();
+    await clock.flush();
     clock.stop();
     expect(sent).toHaveLength(after);
+  });
+
+  it('flush marks the pulse as final when the page is being left', async () => {
+    start();
+    await work(12);
+    void clock.flush(true);
+    expect(sent).toEqual([{ seconds: 12, final: true }]);
+  });
+
+  it('flush resolves once its pulse has been delivered', async () => {
+    const pending: Array<() => void> = [];
+    clock = createActivityClock({
+      visible: true,
+      send: (n, final) => {
+        sent.push({ seconds: n, final });
+        return new Promise<void>((resolve) => pending.push(resolve));
+      },
+      onDelivered: (n) => delivered.push(n),
+    });
+    await work(12);
+    let flushed = false;
+    void clock.flush().then(() => {
+      flushed = true;
+    });
+    await seconds(0);
+    expect(sent).toEqual([{ seconds: 12, final: false }]);
+    expect(flushed).toBe(false);
+    pending[0]!();
+    await seconds(0);
+    expect(flushed).toBe(true);
+    expect(delivered).toEqual([12]);
+  });
+
+  it('flush waits for a pulse already on its way as well as its own', async () => {
+    const pending: Array<() => void> = [];
+    clock = createActivityClock({
+      visible: true,
+      send: (n, final) => {
+        sent.push({ seconds: n, final });
+        return new Promise<void>((resolve) => pending.push(resolve));
+      },
+      onDelivered: (n) => delivered.push(n),
+    });
+    await work(42);
+    expect(sent).toEqual([{ seconds: 30, final: false }]);
+    let flushed = false;
+    void clock.flush().then(() => {
+      flushed = true;
+    });
+    expect(sent[1]).toEqual({ seconds: 12, final: false });
+    pending[1]!();
+    await seconds(0);
+    expect(flushed).toBe(false);
+    pending[0]!();
+    await seconds(0);
+    expect(flushed).toBe(true);
+    expect(sum(delivered)).toBe(42);
+  });
+
+  it('flush resolves when its pulse fails, and the seconds stay for the next one', async () => {
+    start();
+    outcomes = [false];
+    await work(12);
+    await expect(clock.flush()).resolves.toBeUndefined();
+    expect(delivered).toEqual([]);
+    clock.stop();
+    expect(sent).toEqual([{ seconds: 12, final: false }, { seconds: 12, final: true }]);
+  });
+
+  it('flush resolves at once with nothing to send, and after the clock stopped', async () => {
+    start();
+    await expect(clock.flush()).resolves.toBeUndefined();
+    clock.stop();
+    await expect(clock.flush()).resolves.toBeUndefined();
+    expect(sent).toEqual([]);
   });
 
   it('carries the seconds of a failed pulse into the next one', async () => {
@@ -298,6 +395,83 @@ describe('activity clock', () => {
     });
     await work(65);
     expect(sent).toEqual([{ seconds: 30, final: false }, { seconds: 30, final: false }]);
+  });
+});
+
+describe('atMostEvery', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-09T15:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('lets the first call through and drops the ones that come sooner than the interval', () => {
+    const fn = vi.fn();
+    const limited = atMostEvery(fn, 1_000);
+    limited();
+    for (let i = 0; i < 50; i += 1) {
+      vi.advanceTimersByTime(10);
+      limited();
+    }
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(500);
+    limited();
+    expect(fn).toHaveBeenCalledTimes(2);
+    limited();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('a pointer that keeps moving keeps the member active through the clock', async () => {
+    const sent: number[] = [];
+    const clock = createActivityClock({ visible: true, send: async (n) => void sent.push(n) });
+    const move = atMostEvery(clock.interact, ACTIVITY_MOVE_INTERVAL_MS);
+    // Ten minutes of the pointer moving every 50 ms and nothing else.
+    for (let i = 0; i < 12_000; i += 1) {
+      move();
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    clock.stop();
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(600);
+  });
+});
+
+describe('settledWithin', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const settled = (work: Promise<unknown>, ms: number) => {
+    const state = { done: false };
+    void settledWithin(work, ms).then(() => {
+      state.done = true;
+    });
+    return state;
+  };
+
+  it('waits no longer than 1.5 seconds for a Submit', () => {
+    expect(ACTIVITY_FLUSH_WAIT_MS).toBe(1_500);
+  });
+
+  it('resolves as soon as the work ends', async () => {
+    let finish!: () => void;
+    const state = settled(new Promise<void>((resolve) => (finish = resolve)), 1_500);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state.done).toBe(false);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resolves after the limit when the work has not ended', async () => {
+    const state = settled(new Promise<void>(() => {}), 1_500);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(state.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.done).toBe(true);
+  });
+
+  it('resolves when the work rejects', async () => {
+    await expect(settledWithin(Promise.reject(new Error('offline')), 1_500)).resolves.toBeUndefined();
   });
 });
 

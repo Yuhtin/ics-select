@@ -219,11 +219,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   // Loading the page records the member's first open of the problem, where it can be attempted.
   const progress = useProblemProgress(problem.slug, hasEditor);
   // The member's active time on the problem is counted where it can be attempted, for a known member.
-  const activeSeconds = useProblemActivity({
-    slug: problem.slug,
-    enabled: hasEditor && memberId !== null,
-    storedSeconds: problem.activeSeconds ?? 0,
-  });
+  const activeTime = useProblemActivity({ slug: problem.slug, enabled: hasEditor && memberId !== null });
   const busy = activity !== null;
 
   useEffect(() => {
@@ -354,6 +350,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     setRunError(null);
     setOpenError(null);
     try {
+      // The time counted so far reaches the API before a result that may be the first accepted one.
+      await activeTime.flush();
       await judgeAndStore(code.current, false);
     } catch (err) {
       fail(err, 'Could not submit your code.');
@@ -657,7 +655,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             openError={openError}
             solved={solvedLabel(progress.data)}
           />
-          <ProblemTime seconds={activeSeconds} />
+          <ProblemTime seconds={problem.activeSeconds ?? 0} />
         </div>
         )}
       </div>
