@@ -68,6 +68,18 @@
   --platform-article: 174 84% 29%;
   --platform-book: 33 90% 43%;
 
+  /* Code editor syntax — each one reads at 4.5:1 or more on --surface and on the active line */
+  --syntax-keyword: var(--primary);
+  --syntax-control: 292 70% 45%;
+  --syntax-function: 214 90% 45%;
+  --syntax-builtin: 194 95% 29%;
+  --syntax-type: 164 85% 25%;
+  --syntax-property: 218 30% 45%;
+  --syntax-string: 105 60% 29%;
+  --syntax-number: 15 65% 42%;
+  --syntax-decorator: 36 90% 31%;
+  --syntax-self: 342 65% 47%;
+
   /* ==========  Legacy v1 aliases ==========
      Existing components reference these. Do not remove. */
   --paper: var(--bg);
@@ -120,6 +132,17 @@
   --outcome-doubts: 271 75% 68%;
   --outcome-stuck: 0 85% 62%;
   --outcome-skipped: 160 55% 38%;
+
+  --syntax-keyword: 250 100% 81%;
+  --syntax-control: 292 75% 74%;
+  --syntax-function: 214 90% 72%;
+  --syntax-builtin: 194 75% 54%;
+  --syntax-type: 164 50% 50%;
+  --syntax-property: 218 35% 71%;
+  --syntax-string: 100 40% 56%;
+  --syntax-number: 15 75% 70%;
+  --syntax-decorator: 36 85% 52%;
+  --syntax-self: 342 80% 75%;
 }
 
 html,
