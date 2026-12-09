@@ -13,6 +13,7 @@ import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
 import { validParentheses } from './valid-parentheses';
+import { validSudoku } from './valid-sudoku';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -29,4 +30,5 @@ export const PROBLEMS: ProblemSeed[] = [
   containerWithMostWater,
   twoSumII,
   threeSum,
+  validSudoku,
 ];
