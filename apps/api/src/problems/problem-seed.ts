@@ -1,5 +1,6 @@
 import {
   FORBIDDEN_CONSTRUCT_KINDS,
+  PYTHON_OPERATOR_NAMES,
   type ComparisonMode,
   type JsonValue,
   type ProblemConstraints,
@@ -71,6 +72,12 @@ function validateConstraints(p: ProblemSeed, fail: (msg: string) => never): void
     if (!FORBIDDEN_CONSTRUCT_KINDS.includes(rule.kind)) fail(`forbidden rule ${i} has unknown kind "${rule.kind}"`);
     if (rule.names.length === 0 || rule.names.some((n) => n.trim() === '')) fail(`forbidden rule ${i} needs at least one name`);
     if (rule.message.trim() === '') fail(`forbidden rule ${i} needs a message`);
+    if (rule.kind === 'operator') {
+      const unknown = rule.names.find((n) => !(PYTHON_OPERATOR_NAMES as readonly string[]).includes(n));
+      if (unknown !== undefined) {
+        fail(`forbidden rule ${i} names unknown operator "${unknown}" (expected one of ${PYTHON_OPERATOR_NAMES.join(', ')})`);
+      }
+    }
   }
   for (const name of p.constraints?.immutableParams ?? []) {
     if (!p.params.some((param) => param.name === name)) fail(`immutable param "${name}" is not a declared param`);

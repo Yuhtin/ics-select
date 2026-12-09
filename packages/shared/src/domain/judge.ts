@@ -51,12 +51,22 @@ export interface ProblemParam {
 // What a forbidden-construct rule looks at in the member's code:
 //   operator  — binary, augmented-assignment and unary operators, named as in
 //               Python's ast module ("Div", "FloorDiv", "Add", "Sub", "USub")
-//   call      — calls by function name: `sum(...)`, `math.prod(...)`
+//   call      — any call of a function or method with that name, whatever
+//               it is called on: "prod" matches `prod(...)`, `math.prod(...)`
+//               and `obj.prod(...)`
 //   import    — imported modules: `import operator`, `from operator import x`
 //   attribute — attribute names, accessed directly (`a.__truediv__`) or
 //               named in a string literal (`getattr(a, "__truediv__")`)
 export const FORBIDDEN_CONSTRUCT_KINDS = ['operator', 'call', 'import', 'attribute'] as const;
 export type ForbiddenConstructKind = (typeof FORBIDDEN_CONSTRUCT_KINDS)[number];
+
+// Operator names an `operator` rule may use: the ast classes of Python's
+// binary/augmented-assignment operators and unary operators.
+export const PYTHON_OPERATOR_NAMES = [
+  'Add', 'Sub', 'Mult', 'MatMult', 'Div', 'FloorDiv', 'Mod', 'Pow',
+  'LShift', 'RShift', 'BitOr', 'BitXor', 'BitAnd',
+  'UAdd', 'USub', 'Not', 'Invert',
+] as const;
 
 export interface ForbiddenConstructRule {
   kind: ForbiddenConstructKind;
@@ -71,6 +81,27 @@ export interface ProblemConstraints {
   forbidden?: ForbiddenConstructRule[];
   /** Names of the params whose argument the function must leave unchanged. */
   immutableParams?: string[];
+}
+
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** The value as ProblemConstraints when it has that shape, otherwise null. */
+export function parseProblemConstraints(value: unknown): ProblemConstraints | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { forbidden, immutableParams } = value as Record<string, unknown>;
+  const rulesOk =
+    forbidden === undefined ||
+    (Array.isArray(forbidden) &&
+      forbidden.every(
+        (r) =>
+          typeof r === 'object' &&
+          r !== null &&
+          (FORBIDDEN_CONSTRUCT_KINDS as readonly unknown[]).includes(r.kind) &&
+          isStringArray(r.names) &&
+          typeof r.message === 'string',
+      ));
+  const paramsOk = immutableParams === undefined || isStringArray(immutableParams);
+  return rulesOk && paramsOk ? (value as ProblemConstraints) : null;
 }
 
 /** What a runner needs to know about a problem to call the member's function. */

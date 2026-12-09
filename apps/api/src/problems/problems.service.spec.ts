@@ -86,6 +86,13 @@ describe('ProblemsService', () => {
     expect(prisma.problem.findUnique.mock.calls[0][0].select.constraints).toBe(true);
   });
 
+  it('returns null constraints when the stored value does not have the constraints shape', async () => {
+    for (const constraints of [['Div'], 'no division', { forbidden: [{ kind: 'operator', names: 'Div', message: 'x' }] }]) {
+      prisma.problem.findUnique.mockResolvedValue(row({ constraints }));
+      await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ constraints: null });
+    }
+  });
+
   it('a problem without a library item has null difficulty and source', async () => {
     prisma.problem.findUnique.mockResolvedValue(row({ libraryItem: null }));
     await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ difficulty: null, sourceUrl: null });

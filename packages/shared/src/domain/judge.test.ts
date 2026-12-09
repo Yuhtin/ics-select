@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { judge, judgeCase, outputsMatch, type CaseExecution } from './judge';
+import { judge, judgeCase, outputsMatch, parseProblemConstraints, type CaseExecution } from './judge';
 
 const ok = (actual: unknown, o: Partial<CaseExecution> = {}): CaseExecution => ({
   actual: actual as CaseExecution['actual'], stdout: '', error: null, timedOut: false, elapsedMs: 1, ...o,
@@ -351,5 +351,35 @@ describe('judge', () => {
 
   it('no cases is ACCEPTED with zero totals', () => {
     expect(judge([], [], 'EXACT')).toMatchObject({ verdict: 'ACCEPTED', passed: 0, total: 0 });
+  });
+});
+
+describe('parseProblemConstraints', () => {
+  const rule = { kind: 'operator', names: ['Div'], message: 'No division.' };
+
+  it.each([
+    [{}],
+    [{ forbidden: [] }],
+    [{ forbidden: [rule], immutableParams: ['nums'] }],
+    [{ immutableParams: [] }],
+  ])('returns %j as is', (value) => {
+    expect(parseProblemConstraints(value)).toBe(value);
+  });
+
+  it.each([
+    [null],
+    [undefined],
+    ['rules'],
+    [[rule]],
+    [{ forbidden: rule }],
+    [{ forbidden: [{ ...rule, kind: 'keyword' }] }],
+    [{ forbidden: [{ ...rule, names: 'Div' }] }],
+    [{ forbidden: [{ ...rule, names: [1] }] }],
+    [{ forbidden: [{ kind: 'operator', names: ['Div'] }] }],
+    [{ forbidden: [null] }],
+    [{ immutableParams: 'nums' }],
+    [{ forbidden: [rule], immutableParams: [0] }],
+  ])('returns null for %j', (value) => {
+    expect(parseProblemConstraints(value)).toBeNull();
   });
 });

@@ -1,5 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { ComparisonMode, JsonValue, ProblemConstraints, ProblemLanguage, ProblemParam } from '@ics-select/shared';
+import {
+  parseProblemConstraints,
+  type ComparisonMode,
+  type JsonValue,
+  type ProblemConstraints,
+  type ProblemLanguage,
+  type ProblemParam,
+} from '@ics-select/shared';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 
 export interface ProblemDto {
@@ -56,7 +63,7 @@ export class ProblemsService {
       returnType: p.returnType,
       starterCode: p.starterCode,
       comparison: p.comparison,
-      constraints: (p.constraints as ProblemConstraints | null) ?? null,
+      constraints: parseProblemConstraints(p.constraints),
       difficulty: p.libraryItem?.difficulty ?? null,
       sourceUrl: p.libraryItem?.url ?? null,
       examples: p.testCases.map((c) => ({ args: c.args as JsonValue[], expected: c.expected as JsonValue })),

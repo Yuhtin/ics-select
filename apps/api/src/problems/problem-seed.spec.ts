@@ -80,6 +80,21 @@ describe('validateProblemSeed', () => {
     expect(() => validateProblemSeed(withRule({ message: '  ' }))).toThrow('[sum] forbidden rule 1 needs a message');
   });
 
+  it('accepts only known operator names in an operator rule', () => {
+    const operators = (names: string[]) =>
+      seed({ constraints: { forbidden: [{ kind: 'operator', names, message: 'Not allowed.' }] } });
+    expect(() => validateProblemSeed(operators(['Div', 'FloorDiv', 'Pow', 'USub', 'Invert']))).not.toThrow();
+    expect(() => validateProblemSeed(operators(['Div', '/']))).toThrow(
+      '[sum] forbidden rule 0 names unknown operator "/" (expected one of Add, Sub, Mult,',
+    );
+    expect(() => validateProblemSeed(operators(['div']))).toThrow('unknown operator "div"');
+    expect(() => validateProblemSeed(operators(['Eq']))).toThrow('unknown operator "Eq"');
+    // Other kinds take free-form names.
+    expect(() =>
+      validateProblemSeed(seed({ constraints: { forbidden: [{ kind: 'call', names: ['anything'], message: 'No.' }] } })),
+    ).not.toThrow();
+  });
+
   it('rejects an immutable param that the function does not declare', () => {
     expect(() => validateProblemSeed(seed({ constraints: { immutableParams: ['a', 'nums'] } }))).toThrow(
       '[sum] immutable param "nums" is not a declared param',
