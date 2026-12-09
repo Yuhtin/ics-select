@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Loader2, Monitor, Play, RotateCcw, Send } from 'lucide-react';
+import { ExternalLink, Loader2, Monitor, Play, RotateCcw, Send, X } from 'lucide-react';
 import {
   BATTERY_MISMATCH_CODE,
   SUBMISSION_CODE_MAX_LENGTH,
@@ -38,6 +38,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
 import { PlanItemOutcomeNote } from './plan-item-link';
 import { ProblemSolution } from './problem-solution';
+import { ProblemPageNote } from './problem-page-note';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
 import { SubmissionHistory } from './submission-history';
@@ -114,13 +115,14 @@ const ACTIVITY_HINT: Record<Activity, string> = {
   open: 'Opening the submission…',
 };
 
-// Shown beside the language; nothing is shown while the editor holds the starter code.
-const DRAFT_LABEL: Record<DraftStatus, string | null> = {
-  none: null,
+// Shown beside the language; empty while the editor holds the starter code.
+const DRAFT_LABEL: Record<DraftStatus, string> = {
+  none: '',
   saved: 'Draft saved',
-  unsaved: 'Draft not saved',
+  'too-long': 'Draft not saved: code is too long',
+  unsaved: 'Draft not saved: this browser could not store it',
 };
-const DRAFT_UNSAVED_TITLE = 'This browser could not store your code. It stays in the editor while this page is open.';
+const STALE_STARTER = 'The starter code for this problem has changed since this draft. Reset to see the new one.';
 
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
@@ -140,18 +142,32 @@ function ComputerRequired() {
 
 /** Waits for the signed-in member: the draft in the editor is theirs. */
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
-  const { user, isLoading } = useAuth();
-  if (isLoading) {
+  const { user, isLoading, refetch } = useAuth();
+  const [retrying, setRetrying] = useState(false);
+  if (isLoading) return <ProblemPageNote role="status">Loading…</ProblemPageNote>;
+  if (!user) {
+    const retry = async () => {
+      setRetrying(true);
+      try {
+        await refetch();
+      } finally {
+        setRetrying(false);
+      }
+    };
     return (
-      <section role="status" className="font-sans text-sm text-fg-mute">
-        Loading…
-      </section>
+      <ProblemPageNote role="alert">
+        <p>Could not load your account.</p>
+        <Button variant="ghost" size="sm" className="mt-4" disabled={retrying} onClick={retry}>
+          Try again
+        </Button>
+      </ProblemPageNote>
     );
   }
-  return <Workspace key={user?.id ?? ''} problem={problem} memberId={user?.id ?? null} />;
+  // The editor exists only for a known member, so the draft it reads and writes is always theirs.
+  return <Workspace key={user.id} problem={problem} memberId={user.id} />;
 }
 
-function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: string | null }) {
+function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: string }) {
   const queryClient = useQueryClient();
   const draft = useProblemDraft({
     memberId,
@@ -165,6 +181,9 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
   // Whether the editor holds something other than the starter code.
   const [modified, setModified] = useState(draft.initialCode !== problem.starterCode);
   const [confirmReset, setConfirmReset] = useState(false);
+  const editorSection = useRef<HTMLElement>(null);
+  // Counts the times focus was sent to the editor.
+  const [editorFocus, setEditorFocus] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [view, setView] = useState<ResultView | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -353,7 +372,32 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
     setConfirmReset(false);
     replaceCode(problem.starterCode);
     draft.reset();
+    // The editor no longer holds a submission's code.
+    setOpenId(null);
+    setView((v) => (v?.kind === 'submission' && v.fromHistory ? null : v));
+    setEditorFocus((n) => n + 1);
   };
+
+  // Runs after the new editor has mounted. The confirmation closes with a
+  // transition and holds focus until it is gone, so the editor is focused after it.
+  useEffect(() => {
+    if (editorFocus === 0) return;
+    const deadline = performance.now() + 1000;
+    let settled = false;
+    let frame = requestAnimationFrame(function focusWhenClosed() {
+      const open = document.querySelector('[role="dialog"]') !== null;
+      if (open && performance.now() < deadline) {
+        frame = requestAnimationFrame(focusWhenClosed);
+      } else if (!settled) {
+        // One more frame: the dialog hands focus back as it leaves.
+        settled = true;
+        frame = requestAnimationFrame(focusWhenClosed);
+      } else {
+        editorSection.current?.querySelector<HTMLElement>('.cm-content')?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editorFocus]);
 
   /** Loads a past submission: its code goes to the editor, its result to the panel. */
   const loadSubmission = async (summary: SubmissionSummary) => {
@@ -467,21 +511,16 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
           </div>
         ) : (
         <div className="min-w-0 space-y-6">
-          <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
+          <section ref={editorSection} aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-border-token px-4 py-2">
-              <div className="flex min-w-0 items-baseline gap-3">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
                 <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
                   {LANGUAGE_LABEL[problem.language]}
                 </span>
-                {DRAFT_LABEL[draft.status] && (
-                  <span
-                    data-testid="draft-status"
-                    title={draft.status === 'unsaved' ? DRAFT_UNSAVED_TITLE : undefined}
-                    className="truncate font-sans text-xs text-fg-mute"
-                  >
-                    {DRAFT_LABEL[draft.status]}
-                  </span>
-                )}
+                {/* Always present, so a change of its text is announced; it changes when a save ends differently. */}
+                <span role="status" data-testid="draft-status" className="font-sans text-xs text-fg-mute">
+                  {DRAFT_LABEL[draft.status]}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -519,6 +558,22 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
                 </Button>
               </div>
             </div>
+            {draft.staleStarter && (
+              <div
+                data-testid="stale-starter"
+                className="flex items-center justify-between gap-3 border-b border-border-token bg-bg-subtle px-4 py-2 font-sans text-sm text-fg-soft"
+              >
+                <p>{STALE_STARTER}</p>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() => draft.dismissStale(code.current)}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-input text-fg-mute hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
+            )}
             <CodeEditor
               key={editorDoc.revision}
               initialValue={editorDoc.code}
