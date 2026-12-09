@@ -1,11 +1,14 @@
 import {
+  COMPARISON_MODES,
   FORBIDDEN_CONSTRUCT_KINDS,
   PYTHON_OPERATOR_NAMES,
+  parseProblemConstraints,
   type ComparisonMode,
   type JsonValue,
   type ProblemConstraints,
   type ProblemParam,
 } from '@ics-select/shared';
+import { isProblemSlug } from './route-params';
 
 export type ProblemCaseSeed = { args: JsonValue[]; expected: JsonValue };
 
@@ -67,49 +70,297 @@ export function findUnsafeInteger(value: unknown, path = ''): string | null {
   return null;
 }
 
-function validateConstraints(p: ProblemSeed, fail: (msg: string) => never): void {
-  for (const [i, rule] of (p.constraints?.forbidden ?? []).entries()) {
-    if (!FORBIDDEN_CONSTRUCT_KINDS.includes(rule.kind)) fail(`forbidden rule ${i} has unknown kind "${rule.kind}"`);
-    if (rule.names.length === 0 || rule.names.some((n) => n.trim() === '')) fail(`forbidden rule ${i} needs at least one name`);
-    if (rule.message.trim() === '') fail(`forbidden rule ${i} needs a message`);
+/**
+ * Path of the first value inside a case value that JSON cannot carry
+ * (undefined, NaN, an infinity, a function, a Date, a hole in a list...), or
+ * null when the whole value is plain JSON.
+ */
+export function findNonJsonValue(value: unknown, path = ''): string | null {
+  const here = path || '(root)';
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? null : here;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      if (!(i in value)) return `${path}[${i}]`;
+      const found = findNonJsonValue(value[i], `${path}[${i}]`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof value !== 'object') return here;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return here;
+  for (const [key, item] of Object.entries(value)) {
+    const found = findNonJsonValue(item, `${path}.${key}`);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Something wrong with a problem file: which problem, which field, what. */
+export type ProblemIssue = {
+  slug: string;
+  field: string;
+  message: string;
+  // An error stops the seed and fails the validation command; a warning is
+  // only reported.
+  severity: 'error' | 'warning';
+};
+
+export const formatProblemIssue = (i: ProblemIssue): string => `${i.slug}: ${i.field}: ${i.message}`;
+
+export const MIN_EXAMPLES = 2;
+export const MIN_BATTERY_CASES = 8;
+export const MAX_HINTS = 5;
+// Upper limit for all the cases of one problem serialized as JSON, in bytes:
+// the body of `GET /problems/:slug/cases`, which the page downloads whole and
+// keeps in memory for a Submit.
+export const PROBLEM_CASES_MAX_BYTES = 2_000_000;
+
+const PYTHON_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PYTHON_KEYWORDS = new Set([
+  'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del',
+  'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal',
+  'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield',
+]);
+
+export const isPythonIdentifier = (name: unknown): name is string =>
+  typeof name === 'string' && PYTHON_IDENTIFIER.test(name) && !PYTHON_KEYWORDS.has(name);
+
+/**
+ * Parameter names of `def <functionName>(...)` in `code`, in order, or null
+ * when the code has no such definition. Annotations and defaults are left
+ * out; the `/` and `*` markers are not parameters.
+ */
+export function pythonParamNames(code: string, functionName: string): string[] | null {
+  const opening = `def ${functionName}(`;
+  const start = code.indexOf(opening);
+  if (start < 0) return null;
+  const names: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (let i = start + opening.length; i < code.length; i += 1) {
+    const ch = code[i];
+    if (depth === 0 && (ch === ')' || ch === ',')) {
+      const name = (current.split(/[:=]/)[0] ?? '').trim().replace(/^\*+/, '');
+      if (name !== '' && name !== '/') names.push(name);
+      current = '';
+      if (ch === ')') return names;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+    current += ch;
+  }
+  // The parameter list never closes.
+  return null;
+}
+
+// Same text for the same value, whatever the order its object keys were written in.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(record[k])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+}
+
+const isBlank = (v: unknown): boolean => typeof v !== 'string' || v.trim() === '';
+
+type Report = (field: string, message: string) => void;
+
+function checkConstraints(p: ProblemSeed, issue: Report): void {
+  if (p.constraints === undefined) return;
+  if (parseProblemConstraints(p.constraints) === null) {
+    // parseProblemConstraints also refuses an unknown kind; name it when that is the reason.
+    const forbidden: unknown = (p.constraints as { forbidden?: unknown } | null)?.forbidden;
+    const rules: { kind?: unknown }[] = Array.isArray(forbidden) ? forbidden.filter((r) => typeof r === 'object' && r !== null) : [];
+    const index = rules.length === (forbidden as unknown[] | undefined)?.length
+      ? rules.findIndex((r) => !(FORBIDDEN_CONSTRUCT_KINDS as readonly unknown[]).includes(r.kind))
+      : -1;
+    if (index >= 0) {
+      const kind = String(rules[index]?.kind);
+      issue(`constraints.forbidden[${index}]`, `has unknown kind "${kind}" (expected one of ${FORBIDDEN_CONSTRUCT_KINDS.join(', ')})`);
+    } else {
+      issue('constraints', 'is not in the accepted format ({ forbidden?: { kind, names, message }[], immutableParams?: string[] })');
+    }
+    return;
+  }
+  for (const [i, rule] of (p.constraints.forbidden ?? []).entries()) {
+    const field = `constraints.forbidden[${i}]`;
+    if (rule.names.length === 0 || rule.names.some((n) => n.trim() === '')) issue(field, 'needs at least one name');
+    if (rule.message.trim() === '') issue(field, 'needs a message');
     if (rule.kind === 'operator') {
       const unknown = rule.names.find((n) => !(PYTHON_OPERATOR_NAMES as readonly string[]).includes(n));
       if (unknown !== undefined) {
-        fail(`forbidden rule ${i} names unknown operator "${unknown}" (expected one of ${PYTHON_OPERATOR_NAMES.join(', ')})`);
+        issue(field, `names unknown operator "${unknown}" (expected one of ${PYTHON_OPERATOR_NAMES.join(', ')})`);
       }
     }
   }
-  for (const name of p.constraints?.immutableParams ?? []) {
-    if (!p.params.some((param) => param.name === name)) fail(`immutable param "${name}" is not a declared param`);
+  for (const name of p.constraints.immutableParams ?? []) {
+    if (!p.params.some((param) => param.name === name)) {
+      issue('constraints.immutableParams', `"${name}" is not a declared param`);
+    }
   }
 }
 
-/** Throws a descriptive error when a problem file cannot be seeded. */
-export function validateProblemSeed(p: ProblemSeed): void {
-  const fail = (msg: string): never => {
-    throw new Error(`[${p.slug}] ${msg}`);
-  };
-  if (p.examples.length === 0) fail('needs at least one example case');
-  if (!p.starterCode.includes(`def ${p.functionName}(`)) fail('starter code does not define the declared function');
-  if (!p.solutionCode.includes(`def ${p.functionName}(`)) fail('solution does not define the declared function');
-  validateConstraints(p, fail);
-
-  const cases = [
-    ...p.examples.map((c, i) => ({ c, label: `example ${i}` })),
-    ...p.battery.map((c, i) => ({ c, label: `battery case ${i}` })),
-  ];
-  for (const { c, label } of cases) {
-    if (c.args.length !== p.params.length) {
-      fail(`${label} has ${c.args.length} args, expected ${p.params.length}`);
-    }
-    for (const [field, value] of [['args', c.args], ['expected', c.expected]] as const) {
-      const at = findUnsafeInteger(value);
-      if (at) {
-        fail(
-          `${label}: ${field}${at === '(root)' ? '' : at} is an integer outside the safe range ` +
-            `(±${Number.MAX_SAFE_INTEGER}) and cannot be stored exactly`,
-        );
-      }
+function checkCode(p: ProblemSeed, issue: Report): void {
+  if (!isPythonIdentifier(p.functionName)) {
+    issue('functionName', `"${p.functionName}" is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)`);
+    return;
+  }
+  const missing = `does not define the declared function (no "def ${p.functionName}(...)")`;
+  const starterParams = pythonParamNames(p.starterCode, p.functionName);
+  if (starterParams === null) {
+    issue('starterCode', missing);
+  } else {
+    const declared = p.params.map((param) => param.name);
+    if (starterParams.join(',') !== declared.join(',')) {
+      issue('starterCode', `parameters (${starterParams.join(', ')}) do not match params (${declared.join(', ')}) in name and order`);
     }
   }
+  if (pythonParamNames(p.solutionCode, p.functionName) === null) issue('solutionCode', missing);
+}
+
+function checkComparison(p: ProblemSeed, issue: Report): void {
+  if (!(COMPARISON_MODES as readonly string[]).includes(p.comparison)) {
+    issue('comparison', `"${p.comparison}" is not a comparison mode (expected one of ${COMPARISON_MODES.join(', ')})`);
+    return;
+  }
+  const returnType = String(p.returnType).replace(/\s+/g, '').toLowerCase();
+  if (p.comparison === 'ANY_ORDER_OUTER' && !returnType.startsWith('list[')) {
+    issue('comparison', `ANY_ORDER_OUTER needs a list as return type, but returnType is "${p.returnType}"`);
+  }
+  if (p.comparison === 'ANY_ORDER_NESTED' && !returnType.startsWith('list[list[')) {
+    issue('comparison', `ANY_ORDER_NESTED needs a list of lists as return type, but returnType is "${p.returnType}"`);
+  }
+}
+
+function checkCases(p: ProblemSeed, issue: Report): void {
+  if (p.examples.length < MIN_EXAMPLES) issue('examples', `has ${p.examples.length} case(s), needs at least ${MIN_EXAMPLES}`);
+  if (p.battery.length < MIN_BATTERY_CASES) issue('battery', `has ${p.battery.length} case(s), needs at least ${MIN_BATTERY_CASES}`);
+
+  const cases = [
+    ...p.examples.map((c, i) => ({ c, label: `examples[${i}]` })),
+    ...p.battery.map((c, i) => ({ c, label: `battery[${i}]` })),
+  ];
+  const firstWithInput = new Map<string, string>();
+  for (const { c, label } of cases) {
+    if (!Array.isArray(c.args)) {
+      issue(`${label}.args`, 'is not a list of arguments');
+      continue;
+    }
+    if (c.args.length !== p.params.length) {
+      issue(`${label}.args`, `has ${c.args.length} argument(s), params declares ${p.params.length}`);
+    }
+    if (c.expected === undefined) issue(`${label}.expected`, 'is missing');
+    const values: [string, unknown][] = c.expected === undefined ? [['args', c.args]] : [['args', c.args], ['expected', c.expected]];
+    for (const [name, value] of values) {
+      const at = (path: string) => `${label}.${name}${path === '(root)' ? '' : path}`;
+      const notJson = findNonJsonValue(value);
+      if (notJson) {
+        issue(at(notJson), 'is not a JSON value (null, boolean, finite number, string, list or object)');
+        continue;
+      }
+      const unsafe = findUnsafeInteger(value);
+      if (unsafe) {
+        issue(at(unsafe), `is an integer outside the safe range (±${Number.MAX_SAFE_INTEGER}) and cannot be stored exactly`);
+      }
+    }
+    const input = canonicalJson(c.args);
+    const earlier = firstWithInput.get(input);
+    if (earlier) issue(label, `repeats the input of ${earlier}`);
+    else firstWithInput.set(input, label);
+  }
+
+  // A missing `expected` (reported above) is left out by JSON.stringify.
+  const serialized = JSON.stringify(cases.map(({ c }) => ({ args: c.args, expected: c.expected })));
+  const bytes = Buffer.byteLength(serialized, 'utf8');
+  if (bytes > PROBLEM_CASES_MAX_BYTES) {
+    issue('battery', `examples and battery serialize to ${bytes} bytes, above the limit of ${PROBLEM_CASES_MAX_BYTES}`);
+  }
+}
+
+/** Every structural issue of one problem file. Runs no Python and reads no database. */
+export function problemSeedIssues(p: ProblemSeed): ProblemIssue[] {
+  const issues: ProblemIssue[] = [];
+  const issue: Report = (field, message) => issues.push({ slug: p.slug, field, message, severity: 'error' });
+
+  if (typeof p.slug !== 'string' || !isProblemSlug(p.slug)) {
+    issue('slug', 'is not in the route format (lowercase letters and digits joined by single hyphens, at most 100 characters)');
+  }
+  if (isBlank(p.title)) issue('title', 'is empty');
+  if (isBlank(p.statement)) issue('statement', 'is empty');
+  checkCode(p, issue);
+  checkComparison(p, issue);
+  checkConstraints(p, issue);
+  if (!Array.isArray(p.hints)) {
+    issue('hints', 'is not a list');
+  } else {
+    if (p.hints.length > MAX_HINTS) issue('hints', `has ${p.hints.length} hints, at most ${MAX_HINTS} are allowed`);
+    for (const [i, hint] of p.hints.entries()) if (isBlank(hint)) issue(`hints[${i}]`, 'is empty');
+  }
+  if (isBlank(p.solutionExplanation)) issue('solutionExplanation', 'is empty');
+  checkCases(p, issue);
+  return issues;
+}
+
+/** An item of the library seed, as far as a problem's link is concerned. */
+export type LibraryItemRef = { title: string; url: string | null; format: string };
+
+/**
+ * Checks each problem's `libraryItem` against the items the library seed
+ * declares. The problems seed links on title, url and the PROBLEM format, so
+ * the same three are compared here. A problem without `libraryItem` is a
+ * warning.
+ */
+export function libraryLinkIssues(problems: readonly ProblemSeed[], libraryItems: readonly LibraryItemRef[]): ProblemIssue[] {
+  const issues: ProblemIssue[] = [];
+  const linkedBy = new Map<string, string>();
+  for (const p of problems) {
+    if (!p.libraryItem) {
+      issues.push({ slug: p.slug, field: 'libraryItem', message: 'is not declared, so the problem is not linked to a library item', severity: 'warning' });
+      continue;
+    }
+    const { title, url } = p.libraryItem;
+    const error = (message: string) => issues.push({ slug: p.slug, field: 'libraryItem', message, severity: 'error' });
+    const matches = libraryItems.filter((item) => item.title === title && item.url === url);
+    const [first] = matches;
+    if (!first) {
+      error(`"${title}" (${url}) is not an item of the library seed`);
+    } else if (!matches.some((item) => item.format === 'PROBLEM')) {
+      error(`"${title}" (${url}) has format ${first.format} in the library seed, expected PROBLEM`);
+    }
+    const key = canonicalJson([title, url]);
+    const other = linkedBy.get(key);
+    if (other) error(`"${title}" (${url}) is already linked by problem "${other}"`);
+    else linkedBy.set(key, p.slug);
+  }
+  return issues;
+}
+
+/**
+ * Every issue of the authored problems as a set: each file's own, repeated
+ * slugs and, when the library seed's items are given, the library links.
+ * The problems seed and `validate:problems` both decide with this function.
+ */
+export function problemSetIssues(problems: readonly ProblemSeed[], libraryItems?: readonly LibraryItemRef[]): ProblemIssue[] {
+  const issues = problems.flatMap(problemSeedIssues);
+  const seen = new Set<string>();
+  for (const [i, p] of problems.entries()) {
+    if (seen.has(p.slug)) {
+      issues.push({ slug: p.slug, field: 'slug', message: `is used by more than one problem (repeated at position ${i + 1})`, severity: 'error' });
+    }
+    seen.add(p.slug);
+  }
+  if (libraryItems) issues.push(...libraryLinkIssues(problems, libraryItems));
+  return issues;
+}
+
+/** Throws a descriptive error, one line per issue, when a problem file cannot be seeded. */
+export function validateProblemSeed(p: ProblemSeed): void {
+  const errors = problemSeedIssues(p).filter((i) => i.severity === 'error');
+  if (errors.length > 0) throw new Error(errors.map(formatProblemIssue).join('\n'));
 }

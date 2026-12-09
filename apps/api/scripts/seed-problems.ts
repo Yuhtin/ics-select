@@ -3,14 +3,15 @@
  *
  * Idempotent: problems upsert by slug, test cases upsert by (problem, order);
  * cases beyond the authored list are removed. Every problem is validated
- * before anything is written.
+ * before anything is written, with the rules `validate:problems` applies.
  *
  * Run from repo root:
  *   pnpm --filter @ics-select/api seed:problems
  */
 import { Prisma, PrismaClient } from '@ics-select/prisma';
 import { PROBLEMS } from './problems';
-import { validateProblemSeed, type ProblemSeed } from '../src/problems/problem-seed';
+import { ITEMS } from './seed-library';
+import { formatProblemIssue, problemSetIssues, type ProblemSeed } from '../src/problems/problem-seed';
 
 const prisma = new PrismaClient();
 
@@ -84,7 +85,11 @@ async function seedProblem(p: ProblemSeed) {
 
 async function main() {
   console.log(`Upserting ${PROBLEMS.length} problem(s)...`);
-  for (const p of PROBLEMS) validateProblemSeed(p);
+  // The same rules as `validate:problems`.
+  const issues = problemSetIssues(PROBLEMS, ITEMS);
+  for (const i of issues.filter((x) => x.severity === 'warning')) console.log(`  warning: ${formatProblemIssue(i)}`);
+  const errors = issues.filter((x) => x.severity === 'error');
+  if (errors.length > 0) throw new Error(`invalid problem content:\n${errors.map(formatProblemIssue).join('\n')}`);
   for (const p of PROBLEMS) await seedProblem(p);
   console.log('Seed complete.');
 }
