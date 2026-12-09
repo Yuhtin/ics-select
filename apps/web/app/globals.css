@@ -68,17 +68,21 @@
   --platform-article: 174 84% 29%;
   --platform-book: 33 90% 43%;
 
-  /* Code editor syntax — each one reads at 4.5:1 or more on --surface and on the active line */
+  /* Code editor — every syntax colour reads at 4.5:1 or more on --surface,
+     on the active line, on a selection and on a selection in the active line */
   --syntax-keyword: var(--primary);
-  --syntax-control: 292 70% 45%;
-  --syntax-function: 214 90% 45%;
-  --syntax-builtin: 194 95% 29%;
-  --syntax-type: 164 85% 25%;
-  --syntax-property: 218 30% 45%;
-  --syntax-string: 105 60% 29%;
-  --syntax-number: 15 65% 42%;
-  --syntax-decorator: 36 90% 31%;
-  --syntax-self: 342 65% 47%;
+  --syntax-control: 292 70% 40%;
+  --syntax-function: 214 90% 40%;
+  --syntax-builtin: 194 95% 26%;
+  --syntax-type: 164 85% 22%;
+  --syntax-property: 218 30% 40%;
+  --syntax-string: 105 60% 26%;
+  --syntax-number: 15 65% 37%;
+  --syntax-decorator: 36 90% 27%;
+  --syntax-self: 342 65% 42%;
+  --syntax-comment: 230 6% 38%;
+  --syntax-selection: 251 100% 50% / 0.12;
+  --syntax-active-line: 240 8% 10% / 0.04;
 
   /* ==========  Legacy v1 aliases ==========
      Existing components reference these. Do not remove. */
@@ -143,6 +147,9 @@
   --syntax-number: 15 75% 70%;
   --syntax-decorator: 36 85% 52%;
   --syntax-self: 342 80% 75%;
+  --syntax-comment: 234 6% 69%;
+  --syntax-selection: 250 100% 64% / 0.3;
+  --syntax-active-line: 60 12% 95% / 0.05;
 }
 
 html,
