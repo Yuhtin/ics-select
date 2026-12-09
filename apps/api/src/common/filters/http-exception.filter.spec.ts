@@ -98,6 +98,13 @@ describe('HttpExceptionFilter', () => {
     expect(captured.body).toEqual({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } });
   });
 
+  it('keeps the previous handling for another thrown object that carries status 413', () => {
+    const { host, captured } = mockHost();
+    filter.catch(Object.assign(new Error('upstream said 413'), { status: 413, statusCode: 413 }), host);
+    expect(captured.status).toBe(500);
+    expect(captured.body).toEqual({ error: { code: 'INTERNAL', message: 'Internal server error' } });
+  });
+
   it('maps PayloadTooLargeException the same way', () => {
     const { host, captured } = mockHost();
     filter.catch(new PayloadTooLargeException(), host);

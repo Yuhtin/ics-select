@@ -33,12 +33,11 @@ function isOAuthFlowError(exception: unknown): boolean {
 }
 
 // The body parser rejects an oversized body before any controller runs. Its
-// error is not an HttpException: it carries `type` and `status` instead.
+// error is not an HttpException: it is recognised by its `type`. Any other
+// thrown object is handled as before, whatever status it carries.
 function isPayloadTooLarge(e: unknown): boolean {
   if (e instanceof HttpException) return e.getStatus() === 413;
-  if (typeof e !== 'object' || e === null) return false;
-  const { type, status } = e as { type?: unknown; status?: unknown };
-  return type === 'entity.too.large' || status === 413;
+  return typeof e === 'object' && e !== null && (e as { type?: unknown }).type === 'entity.too.large';
 }
 
 @Catch()
