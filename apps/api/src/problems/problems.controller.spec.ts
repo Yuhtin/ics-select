@@ -97,7 +97,7 @@ describe('ProblemsController', () => {
   });
 
   const BAD_SLUGS = ['two-sum\u0000', '\u0000', 'Two-Sum', 'two_sum', 'two--sum', '-two', 'two sum', '../x', 'a'.repeat(101)];
-  const BAD_IDS = ['s1\u0000', '\u0000', 's1', 'C' + 'a'.repeat(24), 'c' + 'a'.repeat(25), `c${'a'.repeat(23)}'`];
+  const BAD_IDS = ['s1\u0000', '\u0000', 's 1', ' s1', 's1\n', "s1'", 's1;', 's/1', 's.1', 'é1', 'a'.repeat(65)];
 
   it.each(BAD_SLUGS)('answers 404 for the slug %j before any query', (slug) => {
     expect(() => ctrl.get(slug)).toThrow(NotFoundException);
@@ -122,8 +122,13 @@ describe('ProblemsController', () => {
     service.getBySlug.mockResolvedValue({});
     for (const slug of ['two-sum', 'product-of-array-except-self', '3sum', 'a']) void ctrl.get(slug);
     expect(service.getBySlug).toHaveBeenCalledTimes(4);
-    ctrl.getSubmission(member, 'two-sum', 'cmb1x2y3z0000abcd1234efgh');
-    expect(submissions.get).toHaveBeenCalledTimes(1);
+    const ids = ['cmb1x2y3z0000abcd1234efgh', 'seed-admin', 'user_1', 'S1', 'a', 'a'.repeat(64)];
+    for (const id of ids) {
+      ctrl.getSubmission(member, 'two-sum', id);
+      ctrl.listSubmissions(member, 'two-sum', id);
+      expect(submissions.get).toHaveBeenLastCalledWith(member, 'two-sum', id);
+      expect(submissions.list).toHaveBeenLastCalledWith(member, 'two-sum', id);
+    }
   });
 
   it('reads one submission', () => {

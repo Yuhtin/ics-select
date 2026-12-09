@@ -1,9 +1,10 @@
 import { NotFoundException } from '@nestjs/common';
 
-// A slug is lowercase words joined by hyphens; ids are the cuids this schema generates.
+// A slug is lowercase words joined by hyphens. An id is a short run of
+// letters, digits, `_` and `-`: generated ids and hand-written ones alike.
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SLUG_MAX_LENGTH = 100;
-const CUID = /^c[a-z0-9]{24}$/;
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A value of another shape names nothing that exists, so it is answered with 404 before any query. */
 export function problemSlug(value: string): string {
@@ -12,11 +13,11 @@ export function problemSlug(value: string): string {
 }
 
 export function submissionId(value: string): string {
-  if (!CUID.test(value)) throw new NotFoundException('submission not found');
+  if (!ID.test(value)) throw new NotFoundException('submission not found');
   return value;
 }
 
 export function memberId(value: string): string {
-  if (!CUID.test(value)) throw new NotFoundException('member not found');
+  if (!ID.test(value)) throw new NotFoundException('member not found');
   return value;
 }
