@@ -33,6 +33,7 @@ import { solvedLabel } from '../../lib/problems/progress';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
+import { PlanItemOutcomeNote } from './plan-item-link';
 import { ProblemSolution } from './problem-solution';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
@@ -465,6 +466,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   <p className="font-sans text-sm text-fg-mute">Showing a past submission. Its code is in the editor.</p>
                 )}
                 <SubmissionResult problem={problem} submission={view.submission} />
+                {view.submission.verdict === 'ACCEPTED' && !view.fromHistory && !view.unsaved && <PlanItemOutcomeNote />}
                 {view.unsaved && (
                   <p role="alert" className={`${ALERT} border-l-warn`}>
                     {view.unsaved}
