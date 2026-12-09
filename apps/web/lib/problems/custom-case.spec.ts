@@ -5,6 +5,8 @@ import {
   CUSTOM_CASE_MESSAGES as MESSAGES,
   MAX_CUSTOM_CASES,
   emptyCustomCase,
+  fieldMaxLength,
+  isEmptyCustomCase,
   parseCustomCase,
   readCustomCase,
   saveCustomCase,
@@ -113,7 +115,46 @@ describe('parseCustomCase', () => {
     expect(parseCustomCase(one, ['9007199254740992'])).toEqual({ ok: false, errors: [MESSAGES.integer], general: null });
     expect(parseCustomCase(one, ['[1, {"k": [-9007199254740993]}]'])).toMatchObject({ errors: [MESSAGES.integer] });
     expect(parseCustomCase(one, ['12345678901234567890'])).toMatchObject({ errors: [MESSAGES.integer] });
-    expect(parseCustomCase(one, ['1e300'])).toMatchObject({ errors: [MESSAGES.integer] });
+    expect(parseCustomCase(one, ['-9007199254740992'])).toMatchObject({ errors: [MESSAGES.integer] });
+  });
+
+  it('accepts a number past the safe integers when it is written with a fraction or an exponent', () => {
+    expect(parseCustomCase(one, ['1e21'])).toEqual({ ok: true, args: [1e21] });
+    expect(parseCustomCase(one, ['1e300'])).toEqual({ ok: true, args: [1e300] });
+    expect(parseCustomCase(one, ['[-2.5E+30, 9007199254740993.0, {"k": 1e16}]'])).toEqual({
+      ok: true, args: [[-2.5e30, 9007199254740992, { k: 1e16 }]],
+    });
+    // Mixed with an integer written out: the integer is what is refused.
+    expect(parseCustomCase(one, ['[1e21, 12345678901234567890]'])).toMatchObject({ errors: [MESSAGES.integer] });
+  });
+
+  it('digits inside text are not numbers', () => {
+    expect(parseCustomCase(one, ['"12345678901234567890"'])).toEqual({ ok: true, args: ['12345678901234567890'] });
+    expect(parseCustomCase(one, ['{"99999999999999999999": "a \\" 88888888888888888888"}'])).toMatchObject({ ok: true });
+  });
+
+  it('rejects an object that names a key twice, at any depth', () => {
+    expect(parseCustomCase(one, ['{"a": 1, "a": 2}'])).toEqual({ ok: false, errors: [MESSAGES.duplicateKey], general: null });
+    expect(parseCustomCase(one, ['[{"a": {"b": 1, "c": 2, "b": 3}}]'])).toMatchObject({ errors: [MESSAGES.duplicateKey] });
+    // The same key written with an escape.
+    expect(parseCustomCase(one, ['{"a": 1, "\\u0061": 2}'])).toMatchObject({ errors: [MESSAGES.duplicateKey] });
+  });
+
+  it('the same key in different objects, or as a value, is not a repeat', () => {
+    expect(parseCustomCase(one, ['[{"a": 1}, {"a": 2}]'])).toMatchObject({ ok: true });
+    expect(parseCustomCase(one, ['{"a": {"a": "a"}, "b": ["a", "a"]}'])).toMatchObject({ ok: true });
+    expect(parseCustomCase(one, ['{"a": [{"x": 1}], "b": {"x": 1}, "x": 1}'])).toMatchObject({ ok: true });
+  });
+
+  it('what a field can hold is what the other fields leave of the limit', () => {
+    expect(fieldMaxLength(['', ''], 0)).toBe(CUSTOM_CASE_MAX_LENGTH);
+    expect(fieldMaxLength(['abc', 'x'.repeat(100)], 0)).toBe(CUSTOM_CASE_MAX_LENGTH - 100);
+    expect(fieldMaxLength(['abc', 'x'.repeat(100)], 1)).toBe(CUSTOM_CASE_MAX_LENGTH - 3);
+    expect(fieldMaxLength(['x'.repeat(CUSTOM_CASE_MAX_LENGTH), ''], 1)).toBe(0);
+    // Fields filled to what they can hold are a case within the limit.
+    const first = `"${'x'.repeat(4_000)}"`;
+    const room = fieldMaxLength([first, ''], 1);
+    expect(parseCustomCase(params, [first, `"${'y'.repeat(room - 2)}"`])).toMatchObject({ ok: true });
   });
 
   it('accepts fractions and exponents within range', () => {
@@ -195,8 +236,11 @@ describe('custom case storage', () => {
     expect(saveCustomCase(storage, scope(), { enabled: false, inputs: ['', ''] })).toBe(true);
     expect(items.size).toBe(0);
     // In use with empty fields is still a choice to keep.
-    saveCustomCase(storage, scope(), { enabled: true, inputs: ['', ''] });
-    expect(readCustomCase(storage, scope(), 2)).toEqual({ enabled: true, inputs: ['', ''] });
+    // In use with nothing typed is not kept either.
+    expect(saveCustomCase(storage, scope(), { enabled: true, inputs: ['', ' \n'] })).toBe(true);
+    expect(readCustomCase(storage, scope(), 2)).toBeNull();
+    expect(isEmptyCustomCase(['', ' \n'])).toBe(true);
+    expect(isEmptyCustomCase(['', '0'])).toBe(false);
   });
 
   it('does not store a case longer than a case can be, and keeps the stored one', () => {
