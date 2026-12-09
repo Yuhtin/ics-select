@@ -274,6 +274,7 @@ describe('python driver: the streams behave as text streams', () => {
     ["print to sys.stdout by name", "import sys\ndef f():\n    print(\"a\", 1, file=sys.stdout)\n    return 1\n", 1, "a 1\n"],
     ["print with end and flush", "def f():\n    print(\"a\", end=\"\", flush=True)\n    print(\"b\", sep=\"-\", end=\"!\\n\")\n    return 1\n", 1, "ab!\n"],
     ["writelines", "import sys\ndef f():\n    sys.stdout.writelines([\"a\\n\", \"b\", \"c\\n\"])\n    return 1\n", 1, "a\nbc\n"],
+    ["empty writes", "import sys\ndef f():\n    total = 0\n    for _ in range(200000):\n        total += sys.stdout.write(\"\")\n    sys.stdout.write(\"a\")\n    return total\n", 0, "a"],
     ["write returns the length", "import sys\ndef f():\n    return sys.stdout.write(\"abc\")\n", 3, "abc"],
     ["a str subclass", "import sys\nfrom enum import Enum\nclass Color(str, Enum):\n    RED = \"red\"\nclass Name(str):\n    pass\ndef f():\n    sys.stdout.write(Color.RED)\n    sys.stdout.write(Name(\"|ana\\n\"))\n    print(Name(\"x\"), Color.RED.value)\n    return 1\n", 1, "red|ana\nx red\n"],
     ["redirect_stdout inside the code", "import contextlib, io\ndef f():\n    print(\"before\")\n    buf = io.StringIO()\n    with contextlib.redirect_stdout(buf):\n        print(\"inside\")\n    print(\"after\", buf.getvalue().strip())\n    return 1\n", 1, "before\nafter inside\n"],

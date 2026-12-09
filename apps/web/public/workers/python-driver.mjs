@@ -169,6 +169,8 @@ def __ics_capture(stream, name, emit, sink):
             # A subclass of str is written as the text it holds.
             text = str.__str__(text)
         size = len(text)
+        if not size:
+            return 0
         if size > room:
             if room > 0:
                 append(text[:room])
