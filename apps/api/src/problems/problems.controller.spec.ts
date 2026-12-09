@@ -21,7 +21,7 @@ const constraint = {
 };
 
 describe('ProblemsController', () => {
-  const service = { getBySlug: jest.fn(), list: jest.fn() };
+  const service = { getBySlug: jest.fn(), list: jest.fn(), comingSoon: jest.fn() };
   const submissions = { getBattery: jest.fn(), create: jest.fn(), list: jest.fn(), get: jest.fn() };
   const progress = { open: jest.fn(), openSolution: jest.fn() };
   const ctrl = new ProblemsController(service as any, submissions as any, progress as any);
@@ -31,6 +31,23 @@ describe('ProblemsController', () => {
     service.list.mockResolvedValue([{ slug: 'two-sum', status: 'SOLVED' }]);
     await expect(ctrl.list(member)).resolves.toEqual([{ slug: 'two-sum', status: 'SOLVED' }]);
     expect(service.list).toHaveBeenCalledWith('m1');
+  });
+
+  it('returns the problems still to come', async () => {
+    service.comingSoon.mockResolvedValue([{ title: '3Sum' }]);
+    await expect(ctrl.comingSoon()).resolves.toEqual([{ title: '3Sum' }]);
+    expect(service.getBySlug).not.toHaveBeenCalled();
+  });
+
+  it('routes coming-soon ahead of the slug route, and no slug route takes it as a slug', () => {
+    const routes = Object.getOwnPropertyNames(ProblemsController.prototype)
+      .filter((name) => Reflect.getMetadata('method', (ctrl as any)[name]) === RequestMethod.GET)
+      .map((name) => Reflect.getMetadata('path', (ctrl as any)[name]));
+    expect(routes.indexOf('coming-soon')).toBeGreaterThanOrEqual(0);
+    expect(routes.indexOf('coming-soon')).toBeLessThan(routes.indexOf(':slug'));
+    expect(() => ctrl.get('coming-soon')).toThrow(NotFoundException);
+    expect(() => ctrl.battery('coming-soon')).toThrow(NotFoundException);
+    expect(service.getBySlug).not.toHaveBeenCalled();
   });
 
   it('returns the problem for the slug', async () => {

@@ -9,6 +9,7 @@ import {
   type ProblemConstraints,
   type ProblemParam,
 } from '@ics-select/shared';
+import { catalogIssues, type ProblemCatalogEntry } from './problem-catalog';
 import { isProblemSlug } from './route-params';
 
 export type ProblemCaseSeed = { args: JsonValue[]; expected: JsonValue };
@@ -446,10 +447,15 @@ export function libraryLinkIssues(problems: readonly ProblemSeed[], libraryItems
 
 /**
  * Every issue of the authored problems as a set: each file's own, repeated
- * slugs and, when the library seed's items are given, the library links.
+ * slugs and, when the library seed's items are given, the library links and
+ * (with the catalog) the catalog rules.
  * The problems seed and `validate:problems` both decide with this function.
  */
-export function problemSetIssues(problems: readonly ProblemSeed[], libraryItems?: readonly LibraryItemRef[]): ProblemIssue[] {
+export function problemSetIssues(
+  problems: readonly ProblemSeed[],
+  libraryItems?: readonly LibraryItemRef[],
+  catalog?: readonly ProblemCatalogEntry[],
+): ProblemIssue[] {
   const issues = problems.flatMap(problemSeedIssues);
   const seen = new Set<string>();
   for (const [i, p] of problems.entries()) {
@@ -459,6 +465,7 @@ export function problemSetIssues(problems: readonly ProblemSeed[], libraryItems?
     seen.add(p.slug);
   }
   if (libraryItems) issues.push(...libraryLinkIssues(problems, libraryItems));
+  if (libraryItems && catalog) issues.push(...catalogIssues(problems, catalog, libraryItems));
   return issues;
 }
 

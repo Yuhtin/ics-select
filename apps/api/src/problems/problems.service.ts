@@ -8,6 +8,8 @@ import {
   type ProblemParam,
 } from '@ics-select/shared';
 import { PrismaService } from '../common/prisma/prisma.service.js';
+import { PROBLEM_CATALOG } from './problem-catalog-data.js';
+import { isLeetcodeProblemUrl, premiumUrls, splitLeetcodeTitle } from './problem-catalog.js';
 
 export interface ProblemDto {
   slug: string;
@@ -88,6 +90,49 @@ const LIST_SELECT = {
   },
 };
 
+/** A LeetCode problem of the library that has no editor on the platform yet. */
+export interface ComingSoonProblemDto {
+  /** Title of the library item, without its `LeetCode <number> — ` prefix. */
+  title: string;
+  /** LeetCode problem number, when the library title carries one. */
+  number: number | null;
+  /** The problem page on LeetCode. */
+  url: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  /** Topics of the library item, the primary one first. */
+  topics: ProblemTopicDto[];
+}
+
+// Library items that are LeetCode problems and have no problem on the platform.
+const COMING_SOON_WHERE = {
+  format: 'PROBLEM' as const,
+  url: { startsWith: 'https://leetcode.com/problems/' },
+  problem: { is: null },
+};
+const COMING_SOON_SELECT = {
+  title: true,
+  url: true,
+  difficulty: true,
+  topics: LIST_SELECT.libraryItem.select.topics,
+};
+
+// Problems LeetCode serves to subscribers only are not listed.
+const PREMIUM_URLS = premiumUrls(PROBLEM_CATALOG);
+
+type TopicRow = { isPrimary: boolean; order: number | null; topic: { id: string; slug: string; label: string; order: number } };
+
+const topicsOf = (rows: readonly TopicRow[]): ProblemTopicDto[] =>
+  rows
+    .map((t) => ({
+      id: t.topic.id,
+      slug: t.topic.slug,
+      label: t.topic.label,
+      isPrimary: t.isPrimary,
+      order: t.order,
+      topicOrder: t.topic.order,
+    }))
+    .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.topicOrder - b.topicOrder || a.label.localeCompare(b.label));
+
 @Injectable()
 export class ProblemsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -120,6 +165,20 @@ export class ProblemsService {
         .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.topicOrder - b.topicOrder || a.label.localeCompare(b.label)),
       status: status.get(p.id) ?? 'NOT_STARTED',
     }));
+  }
+
+  /**
+   * The LeetCode problems of the library that are not on the platform yet,
+   * by title. One query, whatever the number of rows.
+   */
+  async comingSoon(): Promise<ComingSoonProblemDto[]> {
+    const items = await this.prisma.libraryItem.findMany({ where: COMING_SOON_WHERE, select: COMING_SOON_SELECT });
+    const rows: ComingSoonProblemDto[] = [];
+    for (const item of items) {
+      if (!isLeetcodeProblemUrl(item.url) || PREMIUM_URLS.has(item.url)) continue;
+      rows.push({ ...splitLeetcodeTitle(item.title), url: item.url, difficulty: item.difficulty, topics: topicsOf(item.topics) });
+    }
+    return rows.sort((a, b) => a.title.localeCompare(b.title));
   }
 
   async getBySlug(slug: string): Promise<ProblemDto> {

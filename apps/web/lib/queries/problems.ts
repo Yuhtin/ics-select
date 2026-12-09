@@ -11,6 +11,7 @@ import type {
   SubmissionSummary,
 } from '@ics-select/shared';
 import { apiFetch } from '../api/client';
+import { comingSoonOrNone } from '../problems/coming-soon';
 
 export type ProblemDto = {
   slug: string;
@@ -79,6 +80,31 @@ export function useProblems() {
   });
 }
 
+/** A LeetCode problem of the library that has no editor on the platform yet. */
+export type ComingSoonProblemDto = {
+  /** Title without the `LeetCode <number> — ` prefix. */
+  title: string;
+  /** LeetCode problem number, when known. */
+  number: number | null;
+  /** The problem page on LeetCode. */
+  url: string;
+  difficulty: ProblemDifficulty | null;
+  topics: ProblemTopicDto[];
+};
+
+/**
+ * The problems still to come. Asked for only while the list shows them
+ * (`enabled`); an API without the route answers as if there were none.
+ */
+export function useComingSoonProblems(enabled: boolean) {
+  return useQuery({
+    queryKey: problemKeys.comingSoon,
+    queryFn: () => comingSoonOrNone(() => apiFetch<unknown>('/problems/coming-soon')),
+    enabled,
+    retry: false,
+  });
+}
+
 /** `hash` identifies these cases; a Submit sends it back with its result. */
 export type ProblemBatteryDto = { hash: string; cases: { args: JsonValue[]; expected: JsonValue }[] };
 
@@ -86,6 +112,7 @@ const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
   list: ['problem-list'] as const,
+  comingSoon: ['problem-list', 'coming-soon'] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,

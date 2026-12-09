@@ -6,9 +6,12 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SLUG_MAX_LENGTH = 100;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Path of the list of problems still to come, under `/problems`. No problem can take it as its slug. */
+export const COMING_SOON_PATH = 'coming-soon';
+
 /** True for a slug the problem routes accept. */
 export function isProblemSlug(value: string): boolean {
-  return value.length <= SLUG_MAX_LENGTH && SLUG.test(value);
+  return value.length <= SLUG_MAX_LENGTH && SLUG.test(value) && value !== COMING_SOON_PATH;
 }
 
 /** A value of another shape names nothing that exists, so it is answered with 404 before any query. */
