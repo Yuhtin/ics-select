@@ -36,15 +36,31 @@ describe('readSandboxMessage', () => {
     ['a function', () => 1],
     ['a value nested past the limit', nested(RETURN_VALUE_BOUNDS.maxDepth + 1)],
     ['a value larger than the limit', 'x'.repeat(RETURN_VALUE_BOUNDS.maxSize + 1)],
-  ])('reports a result whose actual is %s as a failed case', (_label, actual) => {
+  ])('delivers a result whose actual is %s without the value, marked unreadable', (_label, actual) => {
     expect(readSandboxMessage(result({ actual }))).toEqual(
-      result({ ok: false, actual: null, error: UNUSABLE_RETURN_VALUE }),
+      result({ ok: false, actual: null, error: UNUSABLE_RETURN_VALUE, unreadable: true }),
     );
+  });
+
+  it('only the reader decides that a value is unreadable', () => {
+    expect(readSandboxMessage(result({ unreadable: true }))).toEqual(result({ unreadable: false }));
+  });
+
+  it('accepts a result that carries a constraint violation', () => {
+    const message = result({ ok: false, actual: null, violation: 'No division.' });
+    expect(readSandboxMessage(message)).toBe(message);
+    expect(readSandboxMessage(result({ violation: null }))).toMatchObject({ violation: null });
+    expect(readSandboxMessage(result({ violation: 7 }))).toBeNull();
+  });
+
+  it('accepts a list of 100,000 numbers', () => {
+    const message = result({ actual: Array.from({ length: 100_000 }, (_, i) => -30 + (i % 61)) });
+    expect(readSandboxMessage(message)).toBe(message);
   });
 
   it('keeps the reported error of a result that already failed', () => {
     expect(readSandboxMessage(result({ ok: false, actual: new Date(0), error: 'ValueError: boom' }))).toEqual(
-      result({ ok: false, actual: null, error: 'ValueError: boom' }),
+      result({ ok: false, actual: null, error: 'ValueError: boom', unreadable: false }),
     );
   });
 

@@ -198,7 +198,7 @@ describe('PyodideRunner', () => {
     transports[0].emit({ type: 'ready' });
     await settle();
     transports[0].emit({ type: 'worker-error', message: 'crashed' });
-    await expect(run).resolves.toMatchObject([{ error: 'The Python worker stopped unexpectedly.', timedOut: false }]);
+    await expect(run).resolves.toMatchObject([{ error: 'The Python worker stopped unexpectedly.', timedOut: false, aborted: true }]);
     expect(transports[0].disposed).toBe(true);
     expect(transports).toHaveLength(2);
   });
@@ -226,10 +226,60 @@ describe('PyodideRunner', () => {
     transports[0].emit({ type: 'ready' });
     await settle();
     runner.dispose();
-    await expect(run).resolves.toEqual([{ actual: null, stdout: '', error: 'The run was stopped.', timedOut: false, elapsedMs: 0 }]);
+    await expect(run).resolves.toEqual([
+      { actual: null, stdout: '', error: 'The run was stopped.', timedOut: false, elapsedMs: 0, aborted: true },
+    ]);
     expect(transports[0].disposed).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
     expect(transports).toHaveLength(1);
+  });
+});
+
+describe('cases without a result of the member\'s code', () => {
+  const start = async (cases: unknown[][] = [[1], [2]]) => {
+    const ctx = setup();
+    const run = ctx.runner.run(request(cases));
+    await settle();
+    ctx.transports[0].emit({ type: 'ready' });
+    await settle();
+    return { ...ctx, run };
+  };
+
+  it('a returned value the transport could not read is aborted and ends the run', async () => {
+    const { run, transports } = await start();
+    transports[0].answer(null, { ok: false, error: 'The returned value is too large.', unreadable: true });
+    const executions = await run;
+    expect(executions).toHaveLength(1);
+    expect(executions[0]).toMatchObject({ aborted: true, error: 'The returned value is too large.' });
+  });
+
+  it('a run whose sandbox is released before it is ready rejects', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    runner.dispose();
+    transports[0]?.emit({ type: 'ready' });
+    await expect(run).rejects.toBeInstanceOf(RunnerUnavailableError);
+  });
+
+  it.each([
+    ['a Python exception', { ok: false, error: 'ValueError: boom (line 2)' }],
+    ['a wrong value', { ok: true }],
+    ['an interpreter failure', { ok: false, error: 'RangeError: Maximum call stack size exceeded', fatal: true }],
+    ['a constraint violation', { ok: false, violation: 'No division.' }],
+  ])('%s is a result of the member\'s code, not aborted', async (_label, extra) => {
+    const { run, transports } = await start([[1]]);
+    transports[0].answer(null, extra);
+    const [execution] = await run;
+    expect(execution.aborted).toBeUndefined();
+  });
+
+  it('a timed out case is not aborted', async () => {
+    const { run } = await start([[1]]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [execution] = await run;
+    expect(execution).toMatchObject({ timedOut: true });
+    expect(execution.aborted).toBeUndefined();
   });
 });
 

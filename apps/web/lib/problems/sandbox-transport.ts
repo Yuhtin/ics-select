@@ -32,6 +32,8 @@ export type SandboxMessage =
       stdout: string;
       elapsedMs: number;
       fatal: boolean;
+      /** Set by `readSandboxMessage` when the returned value was left out because it is outside RETURN_VALUE_BOUNDS. */
+      unreadable?: boolean;
     };
 
 /** The channel between the runner and wherever the interpreter lives. */
@@ -45,8 +47,10 @@ export type TransportFactory = (onMessage: (message: SandboxMessage) => void) =>
 
 const SANDBOX_URL = '/workers/python-sandbox.html';
 
-/** Limits for a returned value: the page compares it, keeps it in state and renders it. */
-export const RETURN_VALUE_BOUNDS: JsonBounds = { maxDepth: 64, maxSize: 200_000 };
+// Limits for a returned value: the page compares it and keeps it in state.
+// The size leaves room for the largest answer a seeded problem expects (a
+// spec checks every one against it); the display truncates on its own.
+export const RETURN_VALUE_BOUNDS: JsonBounds = { maxDepth: 64, maxSize: 2_000_000 };
 
 export const UNUSABLE_RETURN_VALUE = 'The returned value is too large or too deeply nested to be checked.';
 
@@ -78,13 +82,16 @@ function isSandboxEnvelope(value: unknown): value is SandboxMessage {
 /**
  * Reads a message posted by the sandbox. Returns null for anything that is
  * not a protocol message. A result whose `actual` is not a plain JSON value
- * within RETURN_VALUE_BOUNDS is delivered as a failed case without the value.
+ * within RETURN_VALUE_BOUNDS is delivered without the value and marked
+ * `unreadable`: the case then has no result to judge.
  */
 export function readSandboxMessage(value: unknown): SandboxMessage | null {
   if (!isSandboxEnvelope(value)) return null;
-  if (value.type !== 'result' || isBoundedJson(value.actual, RETURN_VALUE_BOUNDS)) return value;
-  const error = value.ok ? UNUSABLE_RETURN_VALUE : (value.error ?? UNUSABLE_RETURN_VALUE);
-  return { ...value, ok: false, actual: null, error };
+  if (value.type !== 'result') return value;
+  if (isBoundedJson(value.actual, RETURN_VALUE_BOUNDS)) return value.unreadable ? { ...value, unreadable: false } : value;
+  // A case that already failed keeps its own error.
+  if (!value.ok && value.error !== null) return { ...value, actual: null, unreadable: false };
+  return { ...value, ok: false, actual: null, error: UNUSABLE_RETURN_VALUE, unreadable: true };
 }
 
 /**

@@ -2,12 +2,12 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
-import { CASE_TIME_LIMIT_MS, judge, type CaseExecution, type JsonValue } from '@ics-select/shared';
+import { CASE_TIME_LIMIT_MS, isBoundedJson, judge, type CaseExecution, type JsonValue } from '@ics-select/shared';
 import { installDriver } from '../../public/workers/python-driver.mjs';
 // The authored problems, exactly as the seed script writes them.
 import { PROBLEMS } from '../../../api/scripts/problems';
 import { toDriverConstraints } from './pyodide-runner';
-import type { DriverConstraints } from './sandbox-transport';
+import { RETURN_VALUE_BOUNDS, readSandboxMessage, type DriverConstraints } from './sandbox-transport';
 
 type Problem = (typeof PROBLEMS)[number];
 type Outcome = { ok: boolean; actual: unknown; error: string | null; violation: string | null; stdout: string };
@@ -35,6 +35,16 @@ const execute = (code: string, problem: Problem, args: JsonValue[]): CaseExecuti
 
 describe.each(PROBLEMS.map((p) => [p.slug, p] as const))('seeded problem %s', (_slug, problem) => {
   const cases = [...problem.examples, ...problem.battery];
+
+  it('every expected output fits the returned-value bounds with margin', () => {
+    // Half the size and half the depth: a correct answer is never near the limit.
+    const margin = { maxDepth: RETURN_VALUE_BOUNDS.maxDepth / 2, maxSize: RETURN_VALUE_BOUNDS.maxSize / 2 };
+    for (const [index, c] of cases.entries()) {
+      expect(isBoundedJson(c.expected, margin), `case ${index + 1}`).toBe(true);
+      const message = { type: 'result', id: 1, ok: true, actual: c.expected, error: null, stdout: '', elapsedMs: 1, fatal: false };
+      expect(readSandboxMessage(message), `case ${index + 1}`).toBe(message);
+    }
+  });
   const solve = () => cases.map((c) => execute(problem.solutionCode, problem, c.args));
 
   it('the official solution is Accepted on its own examples and battery', () => {
