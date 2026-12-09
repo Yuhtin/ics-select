@@ -195,9 +195,12 @@ for (const width of [390, 360, 320]) {
     await expect(nav.getByRole('link')).toHaveText(['Today', 'Calendar', 'Problems', 'Cohort', 'Jobs', 'Profile']);
     await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveAttribute('href', '/me/opportunities');
 
+    // Each label is measured by its text: the box of its element also holds padding.
     const labels = await nav.locator('a > span:last-child').evaluateAll((spans) =>
       spans.map((span) => {
-        const { left, right } = span.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        const { left, right } = range.getBoundingClientRect();
         return { text: span.textContent, left, right, cut: span.scrollWidth > span.clientWidth };
       }),
     );
@@ -205,9 +208,9 @@ for (const width of [390, 360, 320]) {
     expect(labels[0]!.left).toBeGreaterThanOrEqual(0);
     expect(labels[5]!.right).toBeLessThanOrEqual(width);
     for (const [i, label] of labels.entries()) {
-      // No label is cut short, and each keeps a gap to the next one.
+      // No label is cut short, and the text of each keeps a gap to the text of the next one.
       expect(label.cut, `${label.text} is cut`).toBe(false);
-      if (i > 0) expect(label.left - labels[i - 1]!.right, `gap before ${label.text}`).toBeGreaterThanOrEqual(4);
+      if (i > 0) expect(label.left - labels[i - 1]!.right, `gap before ${label.text}`).toBeGreaterThanOrEqual(6);
     }
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
