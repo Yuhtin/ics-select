@@ -26,8 +26,7 @@ Comparar cada palavra com todas as outras custa \`O(n²)\` comparações. Conseg
   returnType: 'list[list[str]]',
   starterCode: `def group_anagrams(strs: list[str]) -> list[list[str]]:
     # Write your solution here
-    pass
-`,
+    pass`,
   comparison: 'ANY_ORDER_NESTED',
   harness: 'FUNCTION',
   wave: 1,

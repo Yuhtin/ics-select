@@ -53,8 +53,7 @@ Consegue resolver usando apenas \`O(1)\` de espaço extra? A lista devolvida nã
   returnType: 'list[int]',
   starterCode: `def product_except_self(nums: list[int]) -> list[int]:
     # Write your solution here
-    pass
-`,
+    pass`,
   comparison: 'EXACT',
   constraints: {
     forbidden: [

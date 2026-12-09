@@ -18,6 +18,8 @@ export interface ProblemDto {
   params: ProblemParam[];
   returnType: string;
   starterCode: string;
+  /** Progressive hints, in the order they are meant to be read. */
+  hints: string[];
   comparison: ComparisonMode;
   /** Rules enforced on the member's code besides the output, or null. */
   constraints: ProblemConstraints | null;
@@ -26,8 +28,8 @@ export interface ProblemDto {
   examples: { args: JsonValue[]; expected: JsonValue }[];
 }
 
-// The problem page needs the statement, the signature and the example cases;
-// the query selects exactly that.
+// The problem page needs the statement, the signature, the hints and the
+// example cases; the query selects exactly that.
 const SELECT = {
   slug: true,
   title: true,
@@ -36,6 +38,7 @@ const SELECT = {
   params: true,
   returnType: true,
   starterCode: true,
+  hints: true,
   comparison: true,
   constraints: true,
   libraryItem: { select: { url: true, difficulty: true } },
@@ -88,6 +91,12 @@ const LIST_SELECT = {
   },
 };
 
+/** The stored hints as a list of non-empty texts; anything else in the column is left out. */
+function toHints(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((hint): hint is string => typeof hint === 'string' && hint.trim() !== '');
+}
+
 @Injectable()
 export class ProblemsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -133,7 +142,9 @@ export class ProblemsService {
       functionName: p.functionName,
       params: p.params as unknown as ProblemParam[],
       returnType: p.returnType,
-      starterCode: p.starterCode,
+      // Trailing blank lines are not part of the template the editor opens with.
+      starterCode: p.starterCode.trimEnd(),
+      hints: toHints(p.hints),
       comparison: p.comparison,
       constraints: parseProblemConstraints(p.constraints),
       difficulty: p.libraryItem?.difficulty ?? null,

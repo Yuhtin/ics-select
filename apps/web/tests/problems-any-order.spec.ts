@@ -13,7 +13,7 @@ const groupAnagrams = {
   functionName: 'group_anagrams',
   params: [{ name: 'strs', type: 'list[str]' }],
   returnType: 'list[list[str]]',
-  starterCode: 'def group_anagrams(strs: list[str]) -> list[list[str]]:\n    # Write your solution here\n    pass\n',
+  starterCode: 'def group_anagrams(strs: list[str]) -> list[list[str]]:\n    # Write your solution here\n    pass',
   comparison: 'ANY_ORDER_NESTED',
   difficulty: 'MEDIUM', sourceUrl: 'https://leetcode.com/problems/group-anagrams/',
   examples: [
@@ -29,7 +29,7 @@ const topK = {
   functionName: 'top_k_frequent',
   params: [{ name: 'nums', type: 'list[int]' }, { name: 'k', type: 'int' }],
   returnType: 'list[int]',
-  starterCode: 'def top_k_frequent(nums: list[int], k: int) -> list[int]:\n    # Write your solution here\n    pass\n',
+  starterCode: 'def top_k_frequent(nums: list[int], k: int) -> list[int]:\n    # Write your solution here\n    pass',
   comparison: 'ANY_ORDER_OUTER',
   difficulty: 'MEDIUM', sourceUrl: 'https://leetcode.com/problems/top-k-frequent-elements/',
   examples: [

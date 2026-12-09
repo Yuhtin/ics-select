@@ -304,6 +304,8 @@ function checkCode(p: ProblemSeed, issue: Report): void {
       issue(field, `parameters (${found.join(', ')}) do not match params (${declared.join(', ')}) in name and order`);
     }
   }
+  // The editor opens with the starter code as it is: it ends at its last line.
+  if (p.starterCode !== p.starterCode.trimEnd()) issue('starterCode', 'ends with blank lines or spaces');
 }
 
 /**

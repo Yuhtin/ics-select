@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Loader2, Monitor, Play, Send } from 'lucide-react';
+import { ExternalLink, Loader2, Monitor, Play, RotateCcw, Send, X } from 'lucide-react';
 import {
   BATTERY_MISMATCH_CODE,
   SUBMISSION_CODE_MAX_LENGTH,
@@ -28,9 +28,11 @@ import {
   type ProblemDto,
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
+import { useAuth } from '../../lib/auth/auth-context';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { invalidatePlanQueries } from '../../lib/problems/plan-link';
 import { solvedLabel } from '../../lib/problems/progress';
+import { useProblemDraft, type DraftStatus } from '../../lib/problems/use-problem-draft';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
@@ -112,6 +114,15 @@ const ACTIVITY_HINT: Record<Activity, string> = {
   open: 'Opening the submission…',
 };
 
+// Shown beside the language; empty while the editor holds the starter code.
+const DRAFT_LABEL: Record<DraftStatus, string> = {
+  none: '',
+  saved: 'Draft saved',
+  'too-long': 'Draft not saved: code is too long',
+  unsaved: 'Draft not saved: this browser could not store it',
+};
+const STALE_STARTER = 'The starter code for this problem has changed since this draft. Reset to see the new one.';
+
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
 /** Stands where the editor would be on a screen too narrow for it. */
@@ -128,11 +139,68 @@ function ComputerRequired() {
   );
 }
 
+/** Stands where the editor would be while the signed-in member is not known: the draft in the editor is theirs. */
+function MemberPending({ failed, onRetry }: { failed: boolean; onRetry: () => Promise<void> }) {
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  return (
+    <section
+      aria-label="Editor"
+      data-testid="editor-pending"
+      className="rounded-card border border-border-token bg-surface p-4 font-sans text-sm text-fg-mute"
+    >
+      {failed ? (
+        <div role="alert">
+          <p>Could not load your account.</p>
+          <Button variant="ghost" size="sm" className="mt-4" disabled={retrying} onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <p role="status">Loading…</p>
+      )}
+    </section>
+  );
+}
+
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
+  const auth = useAuth();
+  // The editor waits for the member; the statement, the hints and the history do not.
+  const memberId = auth.user?.id ?? null;
   const queryClient = useQueryClient();
-  const code = useRef(problem.starterCode);
+  // A phone-sized screen has no editor, Run or Submit: it reads the statement
+  // and the past submissions, and never asks for the interpreter.
+  const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
+  // The draft belongs to the editor of a known member: without either, nothing is read or stored.
+  const draft = useProblemDraft({
+    memberId,
+    slug: problem.slug,
+    language: problem.language,
+    starterCode: problem.starterCode,
+    enabled: hasEditor && memberId !== null,
+    // A page that loaded without the editor had nowhere to type until now, so
+    // the draft takes the place of the starter code.
+    onLateRead: (restored) => {
+      if (restored !== code.current) replaceCode(restored);
+    },
+  });
+  const opensWith = draft.initialCode ?? problem.starterCode;
+  const code = useRef(opensWith);
   // The editor reads its document once; a new revision remounts it with new code.
-  const [editorDoc, setEditorDoc] = useState({ code: problem.starterCode, revision: 0 });
+  const [editorDoc, setEditorDoc] = useState({ code: opensWith, revision: 0 });
+  // Whether the editor holds something other than the starter code.
+  const [modified, setModified] = useState(opensWith !== problem.starterCode);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const editorSection = useRef<HTMLElement>(null);
+  // Counts the times focus was sent to the editor.
+  const [editorFocus, setEditorFocus] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [view, setView] = useState<ResultView | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -146,9 +214,6 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const recorded = useRef<string | null>(null);
   const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
-  // A phone-sized screen has no editor, Run or Submit: it reads the statement
-  // and the past submissions, and never asks for the interpreter.
-  const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
   // Loading the page records the member's first open of the problem, where it can be attempted.
   const progress = useProblemProgress(problem.slug, hasEditor);
   const busy = activity !== null;
@@ -170,7 +235,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       if (window.matchMedia(EDITOR_LAYOUT_QUERY).matches) getCodeRunner().prepare?.();
     } else {
       // Keeps the code being written for when the editor is shown again.
-      setEditorDoc((d) => (d.code === code.current ? d : { ...d, code: code.current }));
+      const written = code.current;
+      if (written !== editorDoc.code) setEditorDoc({ code: written, revision: editorDoc.revision });
     }
     // Leaving the page, or a change between the two layouts, releases the interpreter.
     return () => getCodeRunner().dispose?.();
@@ -310,6 +376,44 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     }
   };
 
+  /** Puts `next` in the editor in place of what is there. */
+  const replaceCode = (next: string) => {
+    code.current = next;
+    setModified(next !== problem.starterCode);
+    setEditorDoc((d) => ({ code: next, revision: d.revision + 1 }));
+  };
+
+  const resetCode = () => {
+    setConfirmReset(false);
+    replaceCode(problem.starterCode);
+    draft.reset();
+    // The editor no longer holds a submission's code.
+    setOpenId(null);
+    setView((v) => (v?.kind === 'submission' && v.fromHistory ? null : v));
+    setEditorFocus((n) => n + 1);
+  };
+
+  // Runs after the new editor has mounted. The confirmation closes with a
+  // transition and holds focus until it is gone, so the editor is focused after it.
+  useEffect(() => {
+    if (editorFocus === 0) return;
+    const deadline = performance.now() + 1000;
+    let settled = false;
+    let frame = requestAnimationFrame(function focusWhenClosed() {
+      const open = document.querySelector('[role="dialog"]') !== null;
+      if (open && performance.now() < deadline) {
+        frame = requestAnimationFrame(focusWhenClosed);
+      } else if (!settled) {
+        // One more frame: the dialog hands focus back as it leaves.
+        settled = true;
+        frame = requestAnimationFrame(focusWhenClosed);
+      } else {
+        editorSection.current?.querySelector<HTMLElement>('.cm-content')?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editorFocus]);
+
   /** Loads a past submission: its code goes to the editor, its result to the panel. */
   const loadSubmission = async (summary: SubmissionSummary) => {
     if (busy) return;
@@ -318,9 +422,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     setOpenError(null);
     try {
       const submission = await fetchStored(summary.id);
-      code.current = submission.code;
       recorded.current = submission.code;
-      setEditorDoc((d) => ({ code: submission.code, revision: d.revision + 1 }));
+      // The opened code is the draft from now on.
+      replaceCode(submission.code);
+      draft.replace(submission.code);
       setOpenId(submission.id);
       setRunError(null);
       setView({ kind: 'submission', submission, unsaved: null, fromHistory: true });
@@ -354,6 +459,16 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         confirmLabel="Replace code"
         cancelLabel="Keep editing"
         confirmColor="primary"
+      />
+      <ConfirmDialog
+        isOpen={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        onConfirm={resetCode}
+        title="Reset to the starter code?"
+        description="The code in the editor is replaced by the starter code, and your saved draft is removed. Your submissions are kept."
+        confirmLabel="Reset code"
+        cancelLabel="Keep editing"
+        confirmColor="danger"
       />
       <StudioPageHeader
         eyebrow={['Problem', problem.difficulty && DIFFICULTY_LABEL[problem.difficulty]].filter(Boolean).join(' · ')}
@@ -411,12 +526,32 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
           </div>
         ) : (
         <div className="min-w-0 space-y-6">
-          <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
+          {memberId === null ? (
+            <MemberPending failed={auth.isError} onRetry={auth.refetch} />
+          ) : (
+          <>
+          <section ref={editorSection} aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-border-token px-4 py-2">
-              <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
-                {LANGUAGE_LABEL[problem.language]}
-              </span>
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
+                  {LANGUAGE_LABEL[problem.language]}
+                </span>
+                {/* Always present, so a change of its text is announced; it changes when a save ends differently. */}
+                <span role="status" data-testid="draft-status" className="font-sans text-xs text-fg-mute">
+                  {DRAFT_LABEL[draft.status]}
+                </span>
+              </div>
               <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmReset(true)}
+                  disabled={busy || !modified}
+                  className="min-h-9"
+                >
+                  <RotateCcw aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                  Reset
+                </Button>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -442,10 +577,30 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                 </Button>
               </div>
             </div>
+            {draft.staleStarter && (
+              <div
+                data-testid="stale-starter"
+                className="flex items-center justify-between gap-3 border-b border-border-token bg-bg-subtle px-4 py-2 font-sans text-sm text-fg-soft"
+              >
+                <p>{STALE_STARTER}</p>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() => draft.dismissStale(code.current)}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-input text-fg-mute hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
+            )}
             <CodeEditor
               key={editorDoc.revision}
               initialValue={editorDoc.code}
-              onChange={(value) => (code.current = value)}
+              onChange={(value) => {
+                code.current = value;
+                setModified(value !== problem.starterCode);
+                draft.edit(value);
+              }}
             />
           </section>
 
@@ -479,6 +634,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
               <p className="font-sans text-sm text-fg-mute">{activity ? ACTIVITY_HINT[activity] : IDLE_HINT}</p>
             )}
           </section>
+          </>
+          )}
 
           <SubmissionHistory
             submissions={history.data}
@@ -486,7 +643,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             isError={history.isError}
             onRetry={() => history.refetch()}
             openId={openId}
-            disabled={busy}
+            // Opening a submission puts its code in the editor, which waits for the member.
+            disabled={busy || memberId === null}
             onOpen={openSubmission}
             openError={openError}
             solved={solvedLabel(progress.data)}
