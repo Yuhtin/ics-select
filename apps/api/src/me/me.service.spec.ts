@@ -20,6 +20,7 @@ function fakePrisma() {
     cycleMembership: { findMany: jest.fn(async () => []) },
     weeklyPlan: { findMany: jest.fn(async () => []) },
     classAttendance: { findMany: jest.fn(async () => []) },
+    problemProgress: { findMany: jest.fn(async () => [] as unknown[]) },
     problemSubmission: { findMany: jest.fn(async () => [] as unknown[]), count: jest.fn(async () => 0) },
   };
 }
@@ -48,6 +49,22 @@ describe('MeService', () => {
     expect(query.orderBy).toEqual({ createdAt: 'desc' });
     expect(query.take).toBe(EXPORT_SUBMISSIONS_LIMIT);
     expect(query.select.code).toBe(true);
+  });
+
+  it('exportForUser includes the member\'s own progress on each problem opened', async () => {
+    const prisma = fakePrisma();
+    const progress = {
+      problem: { slug: 'two-sum', title: 'Two Sum' }, firstOpenedAt: new Date('2026-12-01T10:00:00Z'),
+      solutionViewedAt: new Date('2026-12-01T10:20:00Z'), firstSolvedAt: null,
+    };
+    prisma.problemProgress.findMany.mockResolvedValue([progress]);
+    const result = await new MeService(prisma as any).exportForUser('u-1');
+    expect(result.problemProgress).toEqual([progress]);
+    const query = (prisma.problemProgress.findMany.mock.calls[0] as unknown[])[0] as any;
+    expect(query.where).toEqual({ userId: 'u-1' });
+    expect(query.select).toEqual({
+      problem: { select: { slug: true, title: true } }, firstOpenedAt: true, solutionViewedAt: true, firstSolvedAt: true,
+    });
   });
 
   it('exportForUser reports the total and no truncation when every submission fits', async () => {
