@@ -3,7 +3,7 @@ import type { ProblemSeed } from './types';
 export const twoSum: ProblemSeed = {
   slug: 'two-sum',
   title: 'Two Sum',
-  libraryItemTitle: 'LeetCode 1 — Two Sum',
+  libraryItem: { title: 'LeetCode 1 — Two Sum', url: 'https://leetcode.com/problems/two-sum/' },
   statement: `Você recebe uma lista de inteiros \`nums\` e um inteiro \`target\`. Dois elementos de \`nums\`, em posições diferentes, somam exatamente \`target\`. Descubra quais são e devolva os índices deles.
 
 Toda entrada tem exatamente uma resposta, e uma mesma posição não pode ser usada duas vezes.

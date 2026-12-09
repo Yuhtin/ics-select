@@ -2,37 +2,27 @@
  * Problems seed — coding problems and their test cases.
  *
  * Idempotent: problems upsert by slug, test cases upsert by (problem, order);
- * cases beyond the authored list are removed.
+ * cases beyond the authored list are removed. Every problem is validated
+ * before anything is written.
  *
  * Run from repo root:
  *   pnpm --filter @ics-select/api seed:problems
  */
 import { Prisma, PrismaClient } from '@ics-select/prisma';
 import { PROBLEMS } from './problems';
-import type { ProblemSeed } from './problems/types';
+import { validateProblemSeed, type ProblemSeed } from '../src/problems/problem-seed';
 
 const prisma = new PrismaClient();
 
-function validate(p: ProblemSeed) {
-  const fail = (msg: string) => {
-    throw new Error(`[${p.slug}] ${msg}`);
-  };
-  if (p.examples.length === 0) fail('needs at least one example case');
-  if (!p.starterCode.includes(`def ${p.functionName}(`)) fail('starter code does not define the declared function');
-  if (!p.solutionCode.includes(`def ${p.functionName}(`)) fail('solution does not define the declared function');
-  [...p.examples, ...p.battery].forEach((c, i) => {
-    if (c.args.length !== p.params.length) fail(`case ${i} has ${c.args.length} args, expected ${p.params.length}`);
-  });
-}
-
 async function resolveLibraryItemId(p: ProblemSeed): Promise<string | undefined> {
-  if (!p.libraryItemTitle) return undefined;
+  if (!p.libraryItem) return undefined;
+  const { title, url } = p.libraryItem;
   const item = await prisma.libraryItem.findFirst({
-    where: { title: p.libraryItemTitle, format: 'PROBLEM' },
+    where: { title, url, format: 'PROBLEM' },
     select: { id: true, problem: { select: { slug: true } } },
   });
   if (!item) {
-    console.log(`  [${p.slug}] library item "${p.libraryItemTitle}" not found, left unlinked`);
+    console.log(`  [${p.slug}] library item "${title}" (${url}) not found, left unlinked`);
     return undefined;
   }
   if (item.problem && item.problem.slug !== p.slug) {
@@ -42,7 +32,6 @@ async function resolveLibraryItemId(p: ProblemSeed): Promise<string | undefined>
 }
 
 async function seedProblem(p: ProblemSeed) {
-  validate(p);
   const libraryItemId = await resolveLibraryItemId(p);
   const data = {
     title: p.title,
@@ -93,6 +82,7 @@ async function seedProblem(p: ProblemSeed) {
 
 async function main() {
   console.log(`Upserting ${PROBLEMS.length} problem(s)...`);
+  for (const p of PROBLEMS) validateProblemSeed(p);
   for (const p of PROBLEMS) await seedProblem(p);
   console.log('Seed complete.');
 }
