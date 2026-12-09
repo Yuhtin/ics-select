@@ -25,8 +25,37 @@ export const SUBMISSION_ACTUAL_BOUNDS: JsonBounds = { maxDepth: 32, maxSize: 10_
  */
 export const SUBMISSION_CASE_DISPLAY_BOUNDS: JsonBounds = { maxDepth: 32, maxSize: 4_000 };
 
-/** Error code of a Submit whose case count differs from the problem's battery. */
+/** Error code of a Submit judged against a battery that is not the problem's current one. */
 export const BATTERY_MISMATCH_CODE = 'BATTERY_MISMATCH';
+
+/** A battery fingerprint: a SHA-256 digest in lowercase hex. */
+export const BATTERY_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+/** Why the input and expected output of a failing case are not shown. */
+export const CASE_OMITTED_REASONS = ['TOO_LARGE', 'CHANGED'] as const;
+export type CaseOmittedReason = (typeof CASE_OMITTED_REASONS)[number];
+
+export interface BatteryCase {
+  order: number;
+  args: JsonValue[];
+  expected: JsonValue;
+}
+
+function canonical(value: JsonValue): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k] as JsonValue)}`).join(',')}}`;
+}
+
+/**
+ * The text a battery's fingerprint is computed from: every case's order,
+ * input and expected output, in the given sequence. Object keys are sorted,
+ * so two readings of the same battery give the same text.
+ */
+export function batteryFingerprintSource(cases: readonly BatteryCase[]): string {
+  return `[${cases.map((c) => `[${c.order},${canonical(c.args)},${canonical(c.expected)}]`).join(',')}]`;
+}
 
 export const EVALUATION_ORIGINS = ['BROWSER'] as const;
 export type EvaluationOrigin = (typeof EVALUATION_ORIGINS)[number];
@@ -61,6 +90,8 @@ export const SubmissionInputSchema = z
     verdict: z.enum(VERDICTS),
     passed: z.number().int().min(0),
     total: z.number().int().min(1),
+    /** Fingerprint of the battery the code was judged against, as served with the cases. */
+    batteryHash: z.string().regex(BATTERY_HASH_PATTERN, 'must be a battery fingerprint'),
     failedCase: FailedCaseInputSchema.nullable(),
     elapsedMs: z.number().int().min(0),
   })
@@ -104,14 +135,16 @@ export type StoredFailedCase = NonNullable<SubmissionInput['failedCase']>;
 
 /**
  * The failing case as shown: the stored part plus the case's input and
- * expected output, read from the battery by position. When they exceed
- * SUBMISSION_CASE_DISPLAY_BOUNDS, or the battery no longer has that
- * position, `caseOmitted` is true and both are null.
+ * expected output, read from the battery by position. They are left out
+ * (`caseOmitted`, both null) when they exceed SUBMISSION_CASE_DISPLAY_BOUNDS
+ * (`TOO_LARGE`) or when the battery is no longer the one the submission was
+ * judged against (`CHANGED`).
  */
 export interface SubmissionFailedCase extends StoredFailedCase {
   args: JsonValue[] | null;
   expected: JsonValue | null;
   caseOmitted: boolean;
+  caseOmittedReason: CaseOmittedReason | null;
 }
 
 export interface SubmissionSummary {
@@ -131,23 +164,31 @@ export interface SubmissionDetail extends SubmissionSummary {
   verified: boolean;
 }
 
-/** Joins a stored failing case with its case from the battery, within the display bounds. */
+/**
+ * Joins a stored failing case with its case from the battery, within the
+ * display bounds. Pass no case when the battery is not the one the submission
+ * was judged against.
+ */
 export function describeFailedCase(
   stored: StoredFailedCase,
   batteryCase: { args: JsonValue[]; expected: JsonValue } | null | undefined,
 ): SubmissionFailedCase {
-  const shown =
-    !!batteryCase &&
-    isBoundedJson(batteryCase.args, SUBMISSION_CASE_DISPLAY_BOUNDS) &&
-    isBoundedJson(batteryCase.expected, SUBMISSION_CASE_DISPLAY_BOUNDS);
+  const reason: CaseOmittedReason | null = !batteryCase
+    ? 'CHANGED'
+    : isBoundedJson(batteryCase.args, SUBMISSION_CASE_DISPLAY_BOUNDS) &&
+        isBoundedJson(batteryCase.expected, SUBMISSION_CASE_DISPLAY_BOUNDS)
+      ? null
+      : 'TOO_LARGE';
+  const shown = batteryCase && reason === null ? batteryCase : null;
   return {
     index: stored.index,
     actual: stored.actual,
     actualOmitted: stored.actualOmitted,
     error: stored.error,
-    args: shown ? batteryCase.args : null,
-    expected: shown ? batteryCase.expected : null,
-    caseOmitted: !shown,
+    args: shown ? shown.args : null,
+    expected: shown ? shown.expected : null,
+    caseOmitted: reason !== null,
+    caseOmittedReason: reason,
   };
 }
 
@@ -155,9 +196,15 @@ export function describeFailedCase(
  * Builds the Submit body from the judgement of a run against the full
  * battery. Text produced by the member's code is made storable, each case's
  * time is capped at the per-case limit, and an output above the stored limit
- * is left out.
+ * is left out. `batteryHash` is the fingerprint served with the cases that
+ * were run.
  */
-export function buildSubmissionInput(code: string, language: ProblemLanguage, judgement: Judgement): SubmissionInput {
+export function buildSubmissionInput(
+  code: string,
+  language: ProblemLanguage,
+  judgement: Judgement,
+  batteryHash: string,
+): SubmissionInput {
   const elapsedMs = Math.round(
     judgement.cases.reduce((sum, c) => sum + Math.min(Math.max(c.elapsedMs, 0), CASE_TIME_LIMIT_MS), 0),
   );
@@ -167,6 +214,7 @@ export function buildSubmissionInput(code: string, language: ProblemLanguage, ju
     verdict: judgement.verdict,
     passed: judgement.passed,
     total: judgement.total,
+    batteryHash,
     elapsedMs,
   };
   const failed = judgement.failedIndex === null ? undefined : judgement.cases[judgement.failedIndex];
