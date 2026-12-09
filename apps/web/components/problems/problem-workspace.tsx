@@ -179,6 +179,11 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
     language: problem.language,
     starterCode: problem.starterCode,
     enabled: hasEditor,
+    // A page that loaded without the editor had nowhere to type until now, so
+    // the draft takes the place of the starter code.
+    onLateRead: (restored) => {
+      if (restored !== code.current) replaceCode(restored);
+    },
   });
   const opensWith = draft.initialCode ?? problem.starterCode;
   const code = useRef(opensWith);
@@ -186,17 +191,6 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
   const [editorDoc, setEditorDoc] = useState({ code: opensWith, revision: 0 });
   // Whether the editor holds something other than the starter code.
   const [modified, setModified] = useState(opensWith !== problem.starterCode);
-  // The draft is read when the editor is first shown. A page that loaded
-  // without one had nowhere to type until then, so the draft takes the place
-  // of the starter code.
-  const [draftRead, setDraftRead] = useState(draft.initialCode !== null);
-  if (!draftRead && draft.initialCode !== null) {
-    const restored = draft.initialCode;
-    setDraftRead(true);
-    code.current = restored;
-    setEditorDoc((d) => ({ code: restored, revision: d.revision + 1 }));
-    setModified(restored !== problem.starterCode);
-  }
   const [confirmReset, setConfirmReset] = useState(false);
   const editorSection = useRef<HTMLElement>(null);
   // Counts the times focus was sent to the editor.
