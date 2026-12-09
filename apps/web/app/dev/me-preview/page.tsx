@@ -10,7 +10,7 @@ import { DayList } from '../../../components/member/day-list';
 import { StreakCard } from '../../../components/ui/streak-card';
 import { StudyTimeCard } from '../../../components/member/study-time-card';
 import { TopRankingCard } from '../../../components/member/top-ranking-card';
-import { MEMBER_NAV_ITEMS } from '../../../components/member-shell/member-nav';
+import { MEMBER_NAV_ITEMS, MOBILE_NAV_LABEL_SIZE } from '../../../components/member-shell/member-nav';
 import { StudioContextRail } from '../../../components/member/studio-context-rail';
 import { TopicCoverageHeatmap } from '../../../components/member/topic-coverage-heatmap';
 
@@ -142,14 +142,15 @@ export default function MePreviewPage() {
       </div>
       <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-border-token bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
         <ul className="mx-auto flex max-w-xl">
-          {[...MEMBER_NAV_ITEMS.filter((item) => item.mobile), { href: '/me/settings', label: 'Profile', icon: UserRound, mobile: true }].map(({ href, label, icon: Icon }) => (
-            <li key={href} className="flex-1">
+          {[...MEMBER_NAV_ITEMS.filter((item) => item.mobile), { href: '/me/settings', label: 'Profile', icon: UserRound, mobile: true, mobileLabel: undefined }].map(({ href, label, mobileLabel, icon: Icon }) => (
+            <li key={href} className="min-w-0 flex-1">
               <Link href={href} aria-current={href === '/me' ? 'page' : undefined} className={clsx(
-                'flex h-16 flex-col items-center justify-center gap-1 border-t-2 font-sans text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
+                MOBILE_NAV_LABEL_SIZE,
+                'flex h-16 min-w-0 flex-col items-center justify-center gap-1 border-t-2 font-sans font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
                 href === '/me' ? 'border-primary bg-primary-soft text-primary dark:text-fg' : 'border-transparent text-fg-mute hover:bg-surface-hover hover:text-fg',
               )}>
                 {href === '/me/settings' ? <span aria-hidden className="inline-grid h-5 w-5 place-items-center rounded-full border border-border-token bg-bg-subtle text-[9px] font-semibold text-fg-soft">ES</span> : <Icon aria-hidden className="h-5 w-5" strokeWidth={href === '/me' ? 2 : 1.5} />}
-                <span>{label}</span>
+                <span className="max-w-full truncate px-0.5">{mobileLabel ?? label}</span>
               </Link>
             </li>
           ))}
