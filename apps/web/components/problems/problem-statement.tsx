@@ -1,15 +1,7 @@
-import { Fragment, type ReactNode } from 'react';
 import type { ProblemDto } from '../../lib/queries/problems';
 import { formatArgs, formatValue } from '../../lib/problems/format';
-
-const CODE = 'rounded-input bg-surface-strong px-1.5 py-0.5 font-mono text-[0.86em] text-fg';
-
-function inline(text: string): ReactNode {
-  // Odd segments sit between backticks.
-  return text.split('`').map((part, i) =>
-    i % 2 === 1 ? <code key={i} className={CODE}>{part}</code> : <Fragment key={i}>{part}</Fragment>,
-  );
-}
+import { inline } from './inline-text';
+import { ProblemHints } from './problem-hints';
 
 /** Renders the statement's markdown subset: paragraphs, `- ` bullets, `## ` headings, inline code. */
 export function StatementBody({ source }: { source: string }) {
@@ -75,6 +67,7 @@ export function ProblemStatement({ problem }: { problem: ProblemDto }) {
           </div>
         ))}
       </section>
+      <ProblemHints hints={problem.hints ?? []} />
     </article>
   );
 }

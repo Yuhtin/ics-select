@@ -21,6 +21,8 @@ export type ProblemDto = {
   params: ProblemParam[];
   returnType: string;
   starterCode: string;
+  /** Progressive hints, in reading order. */
+  hints?: string[];
   comparison: ComparisonMode;
   constraints?: ProblemConstraints | null;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
