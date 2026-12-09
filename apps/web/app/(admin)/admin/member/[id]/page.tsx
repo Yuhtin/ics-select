@@ -21,6 +21,7 @@ import { ClassAttendanceCard } from '../../../../../components/admin/member-cock
 import { LatestActivityCard } from '../../../../../components/admin/member-cockpit/latest-activity-card';
 import { RawDataAccordion } from '../../../../../components/admin/member-cockpit/raw-data-accordion';
 import { MocksCard } from '../../../../../components/admin/member-cockpit/mocks-card';
+import { ProblemsSection } from '../../../../../components/admin/member-cockpit/problems-section';
 import { PlanWeekModal } from '../../../../../components/admin/member-detail/plan-week-modal';
 import { InterestedInCard } from '../../../../../components/admin/member-detail/interested-in-card';
 import { Eyebrow } from '../../../../../components/ui/eyebrow';
@@ -140,6 +141,8 @@ export default function AdminMemberPage({ params }: { params: Promise<{ id: stri
           <LatestActivityCard events={data.recentActivity} />
         </div>
       </div>
+
+      <ProblemsSection memberId={memberId} cycleId={selectedCycleId} range={range} />
 
       <InterestedInCard userId={memberId} />
 
