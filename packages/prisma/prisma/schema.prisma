@@ -129,6 +129,7 @@ model User {
   mocks              MockInterview[]
   opportunitiesCreated Opportunity[]
   opportunityInterests OpportunityInterest[]
+  problemSubmissions   ProblemSubmission[]
 }
 
 // Allowlist for first-login. Admin pre-registers an email with a role; the
@@ -641,6 +642,7 @@ model Problem {
 
   libraryItem LibraryItem?      @relation(fields: [libraryItemId], references: [id], onDelete: SetNull)
   testCases   ProblemTestCase[]
+  submissions ProblemSubmission[]
 }
 
 model ProblemTestCase {
@@ -653,4 +655,42 @@ model ProblemTestCase {
   problem   Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
 
   @@unique([problemId, order])
+}
+
+enum ProblemVerdict {
+  ACCEPTED
+  WRONG_ANSWER
+  TIME_LIMIT_EXCEEDED
+  RUNTIME_ERROR
+}
+
+// Where a submission was evaluated.
+enum ProblemEvaluationOrigin {
+  BROWSER
+}
+
+// One Submit of a member on a problem: the code and the reported result of
+// running it against the full battery. A record of practice only: no metric
+// reads this table.
+model ProblemSubmission {
+  id          String                  @id @default(cuid())
+  userId      String
+  problemId   String
+  language    String
+  code        String
+  verdict     ProblemVerdict
+  passedCases Int
+  totalCases  Int
+  // First failing case: { index, args, expected, actual, actualOmitted, error }. Null when accepted.
+  failedCase  Json?
+  elapsedMs   Int
+  evaluatedBy ProblemEvaluationOrigin @default(BROWSER)
+  // True once the result has been reproduced by the platform.
+  verified    Boolean                 @default(false)
+  createdAt   DateTime                @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Restrict)
+
+  @@index([userId, problemId, createdAt(sort: Desc)])
 }
