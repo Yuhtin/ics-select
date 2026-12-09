@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
-import type { SubmissionSummary } from '@ics-select/shared';
+import { VERDICT_LABELS, type SubmissionSummary } from '@ics-select/shared';
 import { formatRelativeFromIso } from '../../lib/format/time';
 import { Button } from '../ui/button';
-import { verdictDisplay } from './submission-verdict';
+import { VERDICT_STYLE } from './run-results';
 
 interface SubmissionHistoryProps {
   submissions: SubmissionSummary[] | undefined;
@@ -49,7 +49,7 @@ export function SubmissionHistory({
       ) : (
         <ul className="overflow-hidden rounded-card border border-border-token bg-surface">
           {submissions.map((s) => {
-            const style = verdictDisplay(s.verdict);
+            const style = VERDICT_STYLE[s.verdict];
             const Icon = style.icon;
             const open = s.id === openId;
             return (
@@ -70,7 +70,7 @@ export function SubmissionHistory({
                 >
                   <span className={clsx('inline-flex items-center gap-2 font-sans text-sm font-semibold', style.text)}>
                     <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
-                    {style.label}
+                    {VERDICT_LABELS[s.verdict]}
                   </span>
                   <span className="flex items-center gap-4 font-mono text-xs tabular-nums text-fg-mute">
                     <span>{s.passed}/{s.total}</span>

@@ -9,7 +9,7 @@ import {
   type Verdict,
 } from '@ics-select/shared';
 import type { ProblemDto } from '../../lib/queries/problems';
-import { formatArgs, formatValue } from '../../lib/problems/format';
+import { displayArgs, displayText, displayValue } from '../../lib/problems/format';
 
 export const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
   ACCEPTED: { icon: CheckCircle2, text: 'text-success', border: 'border-success' },
@@ -66,16 +66,16 @@ function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgeme
         </span>
       </div>
       <dl className="mt-3 space-y-2">
-        <Field label="Input">{formatArgs(problem.params, example.args)}</Field>
-        <Field label="Expected">{formatValue(example.expected)}</Field>
-        {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{formatValue(result.actual)}</Field>}
+        <Field label="Input">{displayArgs(problem.params, example.args)}</Field>
+        <Field label="Expected">{displayValue(example.expected)}</Field>
+        {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{displayValue(result.actual)}</Field>}
       </dl>
       {status === 'RUNTIME_ERROR' && result.error && (
         <pre
           data-testid="case-error"
           className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
         >
-          {result.error}
+          {displayText(result.error)}
         </pre>
       )}
       {status === 'CONSTRAINT_VIOLATED' && result.error && (
