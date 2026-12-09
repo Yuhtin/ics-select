@@ -1,9 +1,9 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Loader2, Play, Send } from 'lucide-react';
+import { ExternalLink, Loader2, Monitor, Play, Send } from 'lucide-react';
 import {
   BATTERY_MISMATCH_CODE,
   SUBMISSION_CODE_MAX_LENGTH,
@@ -51,6 +51,12 @@ const DIFFICULTY_LABEL = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' } as con
 const LANGUAGE_LABEL = { python: 'Python 3' } as const;
 // Matches the `lg:` breakpoint of the grid below.
 const EDITOR_LAYOUT_QUERY = '(min-width: 1024px)';
+const subscribeToEditorLayout = (onChange: () => void) => {
+  const query = window.matchMedia(EDITOR_LAYOUT_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const readEditorLayout = () => window.matchMedia(EDITOR_LAYOUT_QUERY).matches;
 // A problem's battery changes only when its content is seeded again.
 const BATTERY_STALE_MS = 5 * 60_000;
 
@@ -102,6 +108,20 @@ const ACTIVITY_HINT: Record<Activity, string> = {
 
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
+/** Stands where the editor would be on a screen too narrow for it. */
+function ComputerRequired() {
+  return (
+    <section
+      aria-label="Editor"
+      data-testid="computer-required"
+      className="flex items-start gap-3 rounded-card border border-border-token bg-surface p-4"
+    >
+      <Monitor aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-fg-mute" strokeWidth={1.5} />
+      <p className="font-sans text-sm text-fg-soft">Open this problem on a computer to write and run code.</p>
+    </section>
+  );
+}
+
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const queryClient = useQueryClient();
   const code = useRef(problem.starterCode);
@@ -131,14 +151,21 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     };
   }, []);
 
+  // The editor, Run and Submit exist only in the two-column layout; a narrower
+  // screen reads the statement and never asks for the interpreter.
+  const hasEditor = useSyncExternalStore(subscribeToEditorLayout, readEditorLayout, () => true);
+
   useEffect(() => {
+    if (!hasEditor) {
+      // Keeps the code being written for when the editor is shown again.
+      setEditorDoc((d) => (d.code === code.current ? d : { ...d, code: code.current }));
+      return;
+    }
     const runner = getCodeRunner();
-    // Warm up only where the two-column editor layout is shown; elsewhere the
-    // interpreter loads on the first Run.
-    if (window.matchMedia(EDITOR_LAYOUT_QUERY).matches) runner.prepare?.();
-    // Leaving the page releases the interpreter.
+    runner.prepare?.();
+    // Leaving the page, or the editor layout, releases the interpreter.
     return () => runner.dispose?.();
-  }, []);
+  }, [hasEditor]);
 
   /**
    * Executes `source` against `cases` in order, stopping at the first one that
@@ -322,6 +349,9 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
           <ProblemSolution slug={problem.slug} progress={progress.data} disabled={activity === 'submit'} />
         </div>
 
+        {!hasEditor ? (
+          <ComputerRequired />
+        ) : (
         <div className="min-w-0 space-y-6">
           <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-border-token px-4 py-2">
@@ -403,6 +433,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             solved={solvedLabel(progress.data)}
           />
         </div>
+        )}
       </div>
     </div>
   );
