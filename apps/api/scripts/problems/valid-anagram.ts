@@ -24,8 +24,7 @@ Ordenar as duas strings e comparar funciona, mas custa \`O(n log n)\`. Consegue 
   returnType: 'bool',
   starterCode: `def is_anagram(s: str, t: str) -> bool:
     # Write your solution here
-    pass
-`,
+    pass`,
   comparison: 'EXACT',
   harness: 'FUNCTION',
   wave: 1,
