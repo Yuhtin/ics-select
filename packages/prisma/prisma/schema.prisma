@@ -288,6 +288,7 @@ model LibraryItem {
 
   topics    LibraryItemTopic[]
   planItems WeeklyPlanItem[]
+  problem   Problem?
 
   @@index([format])
   @@index([difficulty])
@@ -595,4 +596,52 @@ model OpportunityInterest {
   opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
 
   @@id([userId, opportunityId])
+}
+
+// How the judge compares an obtained output with the expected one.
+enum ProblemComparison {
+  EXACT
+}
+
+// What the judge must support to run a problem: FUNCTION = a single function
+// called with JSON-serializable arguments.
+enum ProblemHarness {
+  FUNCTION
+}
+
+// A coding problem solved inside the platform. Content is authored in
+// versioned files and written by the idempotent seed (keyed by slug).
+model Problem {
+  id                  String            @id @default(cuid())
+  slug                String            @unique
+  title               String
+  libraryItemId       String?           @unique
+  statement           String
+  functionName        String
+  params              Json
+  returnType          String
+  starterCode         String
+  comparison          ProblemComparison @default(EXACT)
+  harness             ProblemHarness    @default(FUNCTION)
+  wave                Int               @default(1)
+  hints               Json              @default("[]")
+  solutionCode        String
+  solutionExplanation String
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  libraryItem LibraryItem?      @relation(fields: [libraryItemId], references: [id], onDelete: SetNull)
+  testCases   ProblemTestCase[]
+}
+
+model ProblemTestCase {
+  id        String  @id @default(cuid())
+  problemId String
+  order     Int
+  args      Json
+  expected  Json
+  isExample Boolean @default(false)
+  problem   Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, order])
 }
