@@ -13,8 +13,15 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
 };
 
 // How an obtained output is compared with the expected one. Declared per
-// problem; only exact structural equality exists today.
-export const COMPARISON_MODES = ['EXACT'] as const;
+// problem.
+// - EXACT: same structure, lists in the same order.
+// - ANY_ORDER_OUTER: the outermost list is a multiset; its elements are
+//   compared exactly.
+// - ANY_ORDER_NESTED: every list, at any depth, is a multiset.
+// A multiset keeps duplicates: [1, 1, 2] matches [1, 2, 1] but not [1, 2].
+// In every mode a number is compared by value (2 and 2.0 are the same) and
+// a boolean never equals a number.
+export const COMPARISON_MODES = ['EXACT', 'ANY_ORDER_OUTER', 'ANY_ORDER_NESTED'] as const;
 export type ComparisonMode = (typeof COMPARISON_MODES)[number];
 
 export const PROBLEM_LANGUAGES = ['python'] as const;
@@ -92,28 +99,60 @@ export interface Judgement {
   cases: CaseJudgement[];
 }
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+// Number of list levels, from the outermost, whose order is ignored.
+const UNORDERED_DEPTH: Record<ComparisonMode, number> = {
+  EXACT: 0,
+  ANY_ORDER_OUTER: 1,
+  ANY_ORDER_NESTED: Infinity,
+};
+
+// Thrown for a value with no JSON form (NaN, ±Infinity, undefined, ...).
+const NOT_JSON = Symbol('not-json');
+
+/**
+ * Canonical text of a JSON value: two values match under a mode exactly when
+ * their canonical texts are equal. Object keys are sorted; the elements of a
+ * list whose order is ignored are sorted by their own canonical text, which
+ * turns multiset equality into string equality.
+ */
+function canonical(value: unknown, unorderedDepth: number): string {
+  if (value === null) return 'null';
+  switch (typeof value) {
+    case 'boolean':
+      return value ? 'true' : 'false';
+    case 'number':
+      if (!Number.isFinite(value)) throw NOT_JSON;
+      // One text per numeric value: 2 and 2.0 are the same number, and so are 0 and -0.
+      return String(value === 0 ? 0 : value);
+    case 'string':
+      return JSON.stringify(value);
+    case 'object': {
+      if (Array.isArray(value)) {
+        const items = Array.from(value, (item) => canonical(item, unorderedDepth - 1));
+        if (unorderedDepth > 0) items.sort();
+        return `[${items.join(',')}]`;
+      }
+      // An object is not a list level: only ANY_ORDER_NESTED reaches the lists inside it.
+      const inner = unorderedDepth === Infinity ? Infinity : 0;
+      const record = value as Record<string, unknown>;
+      const entries = Object.keys(record)
+        .sort()
+        .map((key) => `${JSON.stringify(key)}:${canonical(record[key], inner)}`);
+      return `{${entries.join(',')}}`;
+    }
+    default:
+      throw NOT_JSON;
+  }
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((v, i) => deepEqual(v, b[i]));
-  }
-  if (isPlainObject(a) && isPlainObject(b)) {
-    const ka = Object.keys(a);
-    if (ka.length !== Object.keys(b).length) return false;
-    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
-}
-
+/** Whether `actual` matches `expected` under `mode`. A value with no JSON form matches nothing. */
 export function outputsMatch(expected: unknown, actual: unknown, mode: ComparisonMode): boolean {
-  switch (mode) {
-    case 'EXACT':
-      return deepEqual(expected, actual);
+  const depth = UNORDERED_DEPTH[mode];
+  try {
+    return canonical(expected, depth) === canonical(actual, depth);
+  } catch (err) {
+    if (err === NOT_JSON) return false;
+    throw err;
   }
 }
 
