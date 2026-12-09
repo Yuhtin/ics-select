@@ -169,17 +169,34 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
 
 function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: string }) {
   const queryClient = useQueryClient();
+  // A phone-sized screen has no editor, Run or Submit: it reads the statement
+  // and the past submissions, and never asks for the interpreter.
+  const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
+  // The draft belongs to the editor: without one, nothing is read or stored.
   const draft = useProblemDraft({
     memberId,
     slug: problem.slug,
     language: problem.language,
     starterCode: problem.starterCode,
+    enabled: hasEditor,
   });
-  const code = useRef(draft.initialCode);
+  const opensWith = draft.initialCode ?? problem.starterCode;
+  const code = useRef(opensWith);
   // The editor reads its document once; a new revision remounts it with new code.
-  const [editorDoc, setEditorDoc] = useState({ code: draft.initialCode, revision: 0 });
+  const [editorDoc, setEditorDoc] = useState({ code: opensWith, revision: 0 });
   // Whether the editor holds something other than the starter code.
-  const [modified, setModified] = useState(draft.initialCode !== problem.starterCode);
+  const [modified, setModified] = useState(opensWith !== problem.starterCode);
+  // The draft is read when the editor is first shown. A page that loaded
+  // without one had nowhere to type until then, so the draft takes the place
+  // of the starter code.
+  const [draftRead, setDraftRead] = useState(draft.initialCode !== null);
+  if (!draftRead && draft.initialCode !== null) {
+    const restored = draft.initialCode;
+    setDraftRead(true);
+    code.current = restored;
+    setEditorDoc((d) => ({ code: restored, revision: d.revision + 1 }));
+    setModified(restored !== problem.starterCode);
+  }
   const [confirmReset, setConfirmReset] = useState(false);
   const editorSection = useRef<HTMLElement>(null);
   // Counts the times focus was sent to the editor.
@@ -197,9 +214,6 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
   const recorded = useRef<string | null>(null);
   const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
-  // A phone-sized screen has no editor, Run or Submit: it reads the statement
-  // and the past submissions, and never asks for the interpreter.
-  const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
   // Loading the page records the member's first open of the problem, where it can be attempted.
   const progress = useProblemProgress(problem.slug, hasEditor);
   const busy = activity !== null;

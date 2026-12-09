@@ -27,22 +27,28 @@ interface ProblemDraftOptions {
   slug: string;
   language: string;
   starterCode: string;
+  /** Whether the page has an editor. Without one the storage is neither read nor written. */
+  enabled: boolean;
 }
 
+const nothing = () => {};
+
 /**
- * The member's draft of one problem, kept in the browser. `initialCode` is the
- * stored draft, or the starter code when there is none. Edits are saved shortly
- * after the last one, and at once when the page is hidden or left. The scope is
- * read on mount: remount the caller to change member or problem.
+ * The member's draft of one problem, kept in the browser. The draft is read
+ * the first time `enabled` is true: from then on `initialCode` is the stored
+ * draft, or the starter code when there is none; before that it is null.
+ * Edits are saved shortly after the last one, and at once when the page is
+ * hidden or left, or when `enabled` turns false. The scope is read once:
+ * remount the caller to change member or problem.
  */
-export function useProblemDraft({ memberId, slug, language, starterCode }: ProblemDraftOptions) {
-  const [{ initialCode, initiallyStale, saver }] = useState(() => {
+export function useProblemDraft({ memberId, slug, language, starterCode, enabled }: ProblemDraftOptions) {
+  const load = () => {
     const storage = browserDraftStorage();
     const scope: DraftScope = { memberId, slug, language };
     const stored = readDraft(storage, scope, starterCode);
     return {
       initialCode: stored?.code ?? starterCode,
-      initiallyStale: stored?.staleStarter ?? false,
+      stale: stored?.staleStarter ?? false,
       saver: createDraftSaver({
         storage,
         scope,
@@ -52,11 +58,23 @@ export function useProblemDraft({ memberId, slug, language, starterCode }: Probl
         writtenAgainst: stored?.staleStarter ? stored.starter : undefined,
       }),
     };
-  });
-  const [status, setStatus] = useState<DraftStatus>(initialCode === starterCode ? 'none' : 'saved');
-  const [staleStarter, setStaleStarter] = useState(initiallyStale);
+  };
+  const statusOf = (initialCode: string): DraftStatus => (initialCode === starterCode ? 'none' : 'saved');
+
+  const [loaded, setLoaded] = useState(() => (enabled ? load() : null));
+  const [status, setStatus] = useState<DraftStatus>(loaded ? statusOf(loaded.initialCode) : 'none');
+  const [staleStarter, setStaleStarter] = useState(loaded?.stale ?? false);
+  // The editor is shown for the first time after the page loaded without one.
+  if (enabled && !loaded) {
+    const first = load();
+    setLoaded(first);
+    setStatus(statusOf(first.initialCode));
+    setStaleStarter(first.stale);
+  }
+  const saver = loaded?.saver ?? null;
 
   useEffect(() => {
+    if (!saver || !enabled) return;
     const onHidden = () => {
       if (document.visibilityState === 'hidden') saver.flush();
     };
@@ -65,30 +83,34 @@ export function useProblemDraft({ memberId, slug, language, starterCode }: Probl
     return () => {
       document.removeEventListener('visibilitychange', onHidden);
       window.removeEventListener('pagehide', saver.flush);
-      // Leaving the problem page inside the app saves the pending edit too.
+      // Leaving the problem page inside the app, or the layout with the editor,
+      // saves the pending edit too.
       saver.flush();
     };
-  }, [saver]);
+  }, [saver, enabled]);
 
+  const active = enabled ? saver : null;
   return {
-    initialCode,
+    initialCode: loaded?.initialCode ?? null,
     status,
     /** Whether the restored draft was written against an earlier starter code. */
     staleStarter,
     /** The member edited the code. */
-    edit: saver.schedule,
+    edit: active?.schedule ?? nothing,
     /** The editor's code was replaced as a whole: it becomes the draft at once. */
-    replace: saver.saveNow,
+    replace: active?.saveNow ?? nothing,
     /** Back to the starter code: the stored draft is removed. */
     reset: () => {
+      if (!active) return;
       setStaleStarter(false);
-      saver.reset();
+      active.reset();
     },
     /** The member dismissed the note about the starter code: `code` is saved as a draft of the current one. */
     dismissStale: (code: string) => {
+      if (!active) return;
       setStaleStarter(false);
-      saver.acknowledgeStarter();
-      saver.saveNow(code);
+      active.acknowledgeStarter();
+      active.saveNow(code);
     },
   };
 }
