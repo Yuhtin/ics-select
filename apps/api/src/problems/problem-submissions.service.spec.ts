@@ -423,6 +423,18 @@ describe('ProblemSubmissionsService', () => {
       await expect(svc.get(admin, 'two-sum', 's1')).resolves.toMatchObject({ id: 's1' });
     });
 
+    it('gives an admin the code of another member’s submission and writes nothing', async () => {
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow({ userId: 'm2' }));
+      await expect(svc.get(admin, 'two-sum', 's1')).resolves.toMatchObject({ id: 's1', code: CODE, verdict: 'WRONG_ANSWER' });
+      // The member's progress on the problem stays as it was: no open, no solution view, no solve.
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(prisma.problemProgress.createMany).not.toHaveBeenCalled();
+      expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
+      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+    });
+
     it('throws 404 when the submission belongs to another problem', async () => {
       await expect(svc.get(member, 'three-sum', 's1')).rejects.toBeInstanceOf(NotFoundException);
     });

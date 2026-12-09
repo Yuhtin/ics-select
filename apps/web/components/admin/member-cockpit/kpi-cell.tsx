@@ -16,9 +16,11 @@ type Props = {
   delta?: { kind: 'up' | 'down' | 'mute'; text: string };
   bars?: number[];
   barColors?: BarColor[];
+  /** A quiet second line under the comparison. */
+  note?: string;
 };
 
-export function KpiCell({ label, value, fraction, delta, bars, barColors }: Props) {
+export function KpiCell({ label, value, fraction, delta, bars, barColors, note }: Props) {
   return (
     <div className="px-5 py-4">
       <p className="font-sans text-xs text-fg-mute font-medium">
@@ -53,6 +55,7 @@ export function KpiCell({ label, value, fraction, delta, bars, barColors }: Prop
           {delta.text}
         </p>
       )}
+      {note && <p className="mt-1 font-sans text-xs text-fg-mute">{note}</p>}
     </div>
   );
 }

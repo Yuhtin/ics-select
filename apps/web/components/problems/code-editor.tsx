@@ -13,7 +13,7 @@ const INDENT = 4;
 const token = (name: string) => `hsl(var(--${name}))`;
 
 // Colors come from the design tokens, so the editor follows light and dark.
-const theme = EditorView.theme({
+export const editorTheme = EditorView.theme({
   '&': {
     color: token('fg'),
     backgroundColor: token('surface'),
@@ -94,7 +94,7 @@ export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code e
         indentUnit.of(' '.repeat(INDENT)),
         python(),
         pythonHighlighting,
-        theme,
+        editorTheme,
         EditorView.contentAttributes.of({ 'aria-label': ariaLabel, 'aria-describedby': hintId }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString());

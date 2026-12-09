@@ -11,6 +11,7 @@ import { InvitesModule } from './invites/invites.module.js';
 import { CockpitModule } from './cockpit/cockpit.module.js';
 import { CycleReceiptModule } from './cycle-receipt/cycle-receipt.module.js';
 import { MocksModule } from './mocks/mocks.module.js';
+import { MemberProblemsModule } from './member-problems/member-problems.module.js';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { MocksModule } from './mocks/mocks.module.js';
     CockpitModule,
     CycleReceiptModule,
     MocksModule,
+    MemberProblemsModule,
   ],
   exports: [InvitesModule, MocksModule],
 })
