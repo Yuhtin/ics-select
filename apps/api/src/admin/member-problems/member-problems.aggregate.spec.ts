@@ -36,7 +36,14 @@ const solved = (userId: string, problemId: string, n: number, seconds: number | 
     ...over,
   });
 
-const active = (userId: string, problemId: string, activeSeconds: number): ActiveStat => ({ userId, problemId, activeSeconds });
+const active = (userId: string, problemId: string, activeSeconds: number, over: Partial<ActiveStat> = {}): ActiveStat => ({
+  userId,
+  problemId,
+  activeSeconds,
+  inRange: true,
+  openedBefore: false,
+  ...over,
+});
 
 let nextItem = 0;
 const study = (userId: string, libraryItemId: string, topicIds: string[], over: Partial<StudyRow> = {}): StudyRow => ({
@@ -47,6 +54,7 @@ const study = (userId: string, libraryItemId: string, topicIds: string[], over: 
   outcome: 'DONE_EASY',
   completedAt: at('2026-11-04T12:00:00Z'),
   minutes: 60,
+  reported: true,
   topicIds,
   ...over,
 });
@@ -68,6 +76,7 @@ const input = (over: Partial<MemberProblemsInput>): MemberProblemsInput => ({
   memberId: 'a',
   cohortIds: [],
   windowStart: null,
+  readings: true,
   submissions: [],
   active: [],
   study: [],
@@ -149,8 +158,8 @@ describe('buildMemberProblems', () => {
 
     expect(byId.array).toMatchObject({
       selfStudyMinutes: 50, problemSeconds: 360, attempted: 1, solved: 1, firstTryPct: 100, medianSolveSeconds: 300,
-      // Under an hour of study, solved at the first submission.
-      reading: 'ALREADY_KNEW_IT',
+      // One attempted problem is not enough to read.
+      reading: null,
     });
     // The stuck item is listed and adds no self-study.
     expect(byId.heap).toMatchObject({ selfStudyMinutes: 0, plannedMinutes: 60, attempted: 1, solved: 1, sawSolutionFirst: 1, reading: null });
@@ -159,6 +168,17 @@ describe('buildMemberProblems', () => {
   it('counts, without listing it, a studied topic with no problem to practise on', () => {
     expect(built.studiedTopicsWithoutProblems).toBe(1);
     expect(built.topics.some((t) => t.topicId === 'tree')).toBe(false);
+  });
+
+  it('counts, without listing it, a problem worked on that belongs to no topic', () => {
+    // No Topic: in the strip (4 attempted, 600 s of the 3660), in no row.
+    expect(built.problemsWithoutTopic).toBe(1);
+    expect(built.topics.flatMap((t) => t.problems.map((p) => p.slug))).not.toContain('no-topic');
+    const none = buildMemberProblems(input({ submissions: [solved('a', 'p1', 1, 300)] }));
+    expect(none.problemsWithoutTopic).toBe(0);
+    // Active time alone counts too; a problem unknown to the catalog as well.
+    const timeOnly = buildMemberProblems(input({ active: [active('a', 'p4', 60), active('a', 'gone', 60)] }));
+    expect(timeOnly.problemsWithoutTopic).toBe(2);
   });
 
   it('gives each problem the submission its code is read from', () => {
@@ -170,7 +190,10 @@ describe('buildMemberProblems', () => {
     const other = buildMemberProblems(input({ memberId: 'b', submissions: [], active: [active('b', 'p2', 30)], study: [study('b', 'l4', ['heap'])] }));
     expect(other.topics.map((t) => [t.topicId, t.reading])).toEqual([['hash', null], ['heap', 'DID_NOT_PRACTICE']]);
     expect(other.topics[0]!.problems).toEqual([
-      { slug: 'group-anagrams', title: 'Group Anagrams', submissions: 0, activeSeconds: 30, activeSecondsAtFirstSolve: null, result: 'NO_SUBMISSION', code: null },
+      {
+        slug: 'group-anagrams', title: 'Group Anagrams', submissions: 0, activeSeconds: 30, includesEarlierTime: false,
+        activeSecondsAtFirstSolve: null, result: 'NO_SUBMISSION', code: null,
+      },
     ]);
   });
 
@@ -255,6 +278,75 @@ describe('buildMemberProblems', () => {
     });
   });
 
+  describe('reading', () => {
+    const twoAtOnce = [solved('a', 'p1', 1, 300), solved('a', 'p2', 1, 300)];
+    const hash = (rows: StudyRow[], over: Partial<MemberProblemsInput> = {}) =>
+      buildMemberProblems(input({ submissions: twoAtOnce, study: rows, ...over })).topics.find((t) => t.topicId === 'hash')!;
+
+    it('reads a member who skipped the material and solves at once as already knowing the topic', () => {
+      // 3 h skipped with no reported minutes: completed self-study, and no time spent.
+      const skipped = hash([study('a', 'l1', ['hash'], { minutes: 180, outcome: 'SKIPPED', reported: false })]);
+      expect(skipped).toMatchObject({ selfStudyMinutes: 180, reading: 'ALREADY_KNEW_IT' });
+      // The same minutes studied confirm the study.
+      expect(hash([study('a', 'l1', ['hash'], { minutes: 180 })]).reading).toBe('STUDY_CONFIRMED');
+      // A skipped item with reported minutes is time spent.
+      expect(hash([study('a', 'l1', ['hash'], { minutes: 180, outcome: 'SKIPPED', reported: true })]).reading).toBe('STUDY_CONFIRMED');
+    });
+
+    it('does not read "did not practice" from skipped material alone', () => {
+      const out = buildMemberProblems(input({ study: [study('a', 'l1', ['heap'], { outcome: 'SKIPPED', reported: false })] }));
+      expect(out.topics.map((t) => [t.topicId, t.selfStudyMinutes, t.reading])).toEqual([['heap', 60, null]]);
+    });
+
+    it('gives no reading to any topic in the 7-day range', () => {
+      const rows = [study('a', 'l1', ['hash'], { minutes: 180 }), study('a', 'l4', ['heap'])];
+      const out = buildMemberProblems(input({ readings: false, submissions: twoAtOnce, study: rows }));
+      expect(out.topics.map((t) => t.reading)).toEqual([null, null, null]);
+    });
+  });
+
+  describe('active time', () => {
+    it('counts a problem whose latest activity is outside the range as no time, and does not list it', () => {
+      // Solved earlier in the cycle, nothing this week.
+      const out = buildMemberProblems(
+        input({
+          submissions: [solved('a', 'p1', 1, 300, { submissions: 0, failed: 0, code: null })],
+          active: [active('a', 'p1', 360, { inRange: false })],
+          study: [study('a', 'l1', ['hash'])],
+        }),
+      );
+      expect(out.hasActivity).toBe(true);
+      expect(out.strip.hoursInvested).toMatchObject({ problemSeconds: 0, totalMinutes: 60 });
+      expect(out.topics.map((t) => [t.topicId, t.problemSeconds, t.problems])).toEqual([['hash', 0, []]]);
+      expect(out.problemsWithoutTopic).toBe(0);
+    });
+
+    it('applies the same rule to the cohort', () => {
+      const out = buildMemberProblems(
+        input({
+          cohortIds: ['b', 'c'],
+          active: [active('a', 'p1', 600), active('b', 'p1', 1200, { inRange: false }), active('c', 'p1', 1800)],
+        }),
+      );
+      // b: 0 min, c: 30 min.
+      expect(out.strip.hoursInvested).toMatchObject({ problemSeconds: 600, cohortMedianMinutes: 15 });
+    });
+
+    it('marks the problems, and their topics, first opened before the cycle started', () => {
+      const out = buildMemberProblems(
+        input({ active: [active('a', 'p1', 600, { openedBefore: true }), active('a', 'p2', 300), active('a', 'p3', 60, { inRange: false, openedBefore: true })] }),
+      );
+      const flags = (id: string) => {
+        const t = out.topics.find((x) => x.topicId === id)!;
+        return [t.includesEarlierTime, ...t.problems.map((p) => [p.slug, p.includesEarlierTime])];
+      };
+      expect(flags('hash')).toEqual([true, ['group-anagrams', false], ['two-sum', true]]);
+      expect(flags('array')).toEqual([true, ['two-sum', true]]);
+      // Top K is outside the range: Heap has nothing to list.
+      expect(out.topics.some((t) => t.topicId === 'heap')).toBe(false);
+    });
+  });
+
   describe('result of a problem', () => {
     const result = (s: SubmissionStat) =>
       buildMemberProblems(input({ submissions: [s] })).topics.find((t) => t.topicId === 'hash')!.problems[0]!.result;
@@ -282,7 +374,7 @@ describe('buildMemberProblems', () => {
   });
 
   describe('range', () => {
-    it('leaves out of every count a problem with submissions in the cycle and none in the range', () => {
+    it('leaves out of every count a problem touched in the range with submissions only before it', () => {
       const out = buildMemberProblems(
         input({ submissions: [solved('a', 'p1', 1, 300, { submissions: 0, failed: 0, code: null })], active: [active('a', 'p1', 360)] }),
       );

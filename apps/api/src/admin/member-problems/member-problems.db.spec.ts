@@ -19,6 +19,9 @@ const RUN = `mp-test-${Date.now().toString(36)}-${Math.floor(Math.random() * 0x1
 const id = (name: string) => `${RUN}-${name}`;
 const at = (text: string) => new Date(`${text}Z`);
 
+/** Statements one request runs, the ones Prisma issues for nested reads included. */
+const STATEMENTS_PER_REQUEST = 15;
+
 /** The instant the section is read at: a Wednesday, 18:00 UTC. */
 const NOW = at('2026-12-09T18:00:00');
 
@@ -78,14 +81,14 @@ suite('member problems section against PostgreSQL', () => {
 
   const progress = (
     member: string, problem: string,
-    data: { activeSeconds: number; atSolve?: number | null; solved?: string; viewed?: string; last: string },
+    data: { activeSeconds: number; atSolve?: number | null; solved?: string; viewed?: string; last: string; opened?: string },
   ) =>
     db!.problemProgress.create({
       data: {
         id: id(`g-${member}-${problem}`), userId: id(member), problemId: id(problem),
         activeSeconds: data.activeSeconds, activeSecondsAtFirstSolve: data.atSolve ?? null,
         firstSolvedAt: data.solved ? at(data.solved) : null, solutionViewedAt: data.viewed ? at(data.viewed) : null,
-        lastActiveAt: at(data.last),
+        lastActiveAt: at(data.last), firstOpenedAt: at(data.opened ?? data.last),
       },
     });
 
@@ -127,6 +130,7 @@ suite('member problems section against PostgreSQL', () => {
     await item('lp1', ['t2', 't1'], 30, 'PROBLEM');
     await item('lp2', ['t1'], 30, 'PROBLEM');
     await item('lp3', ['t3', 't1'], 30, 'PROBLEM');
+    await item('lp5', ['t3'], 30, 'PROBLEM');
 
     const problem = (name: string, title: string, libraryItem: string | null) =>
       db!.problem.create({
@@ -139,7 +143,9 @@ suite('member problems section against PostgreSQL', () => {
     await problem('p1', 'Alpha', 'lp1');
     await problem('p2', 'Beta', 'lp2');
     await problem('p3', 'Gamma', 'lp3');
+    // Delta has no library item, so no topic.
     await problem('p4', 'Delta', null);
+    await problem('p5', 'Epsilon', 'lp5');
 
     await newMember('a', ['past', 'main']);
     await newMember('b', ['main']);
@@ -149,7 +155,11 @@ suite('member problems section against PostgreSQL', () => {
     // Member a. Self-study: s1 50 (done again a week later, counted once),
     // s2 30 (scheduled, no reported time), s4 35 (the estimate). The item of
     // problem p1 and the stuck s3 add nothing.
-    await newPlan('a', 'past', '2026-08-03', [['s3', 'DONE_EASY', '2026-08-05T14:00:00', 60, 55]]);
+    // In the earlier cycle: s3 done, and s4 done a week after that cycle ended.
+    await newPlan('a', 'past', '2026-08-03', [
+      ['s3', 'DONE_EASY', '2026-08-05T14:00:00', 60, 55],
+      ['s4', 'DONE_EASY', '2026-11-01T14:00:00', 35, null],
+    ]);
     await newPlan('a', 'main', '2026-11-02', [
       ['s1', 'DONE_EASY', '2026-11-03T14:00:00', 45, 50],
       ['s2', 'DOUBTS', '2026-11-04T14:00:00', 30, null],
@@ -178,6 +188,11 @@ suite('member problems section against PostgreSQL', () => {
     await progress('a', 'p2', { activeSeconds: 1000, atSolve: 900, solved: '2026-11-12T12:00:00', last: '2026-11-12T12:05:00' });
     await progress('a', 'p3', { activeSeconds: 2000, solved: '2026-11-18T10:40:00', viewed: '2026-11-18T10:20:00', last: '2026-11-20T10:00:00' });
     await progress('a', 'p4', { activeSeconds: 500, last: '2026-12-05T12:00:00' });
+    // p5, in the earlier cycle only: opened before it started, accepted in it at the first submission.
+    shown.a_p5_accepted = (await submit('a', 'p5', 'ACCEPTED', '2026-09-10T12:00:00')).id;
+    await progress('a', 'p5', {
+      activeSeconds: 250, atSolve: 200, solved: '2026-09-10T12:00:00', last: '2026-09-10T12:00:00', opened: '2026-07-20T12:00:00',
+    });
 
     // Member b: 60 min of study; p1 failed twice with the solution opened; time on p2 from before the cycle.
     await newPlan('b', 'main', '2026-11-02', [['s1', 'DONE_EASY', '2026-11-05T14:00:00', 45, 60]]);
@@ -214,7 +229,12 @@ suite('member problems section against PostgreSQL', () => {
 
   it('reads the cycle of a member with the numbers checked by hand', async () => {
     const out = await read('a', 'main', 'cycle');
-    expect(out).toMatchObject({ range: 'cycle', cycleId: id('main'), hasActivity: true, cohortSize: 2, studiedTopicsWithoutProblems: 1 });
+    expect(out).toMatchObject({
+      range: 'cycle', cycleId: id('main'), hasActivity: true, cohortSize: 2, studiedTopicsWithoutProblems: 1,
+      // Delta has no library item: it is in the strip and in no row.
+      problemsWithoutTopic: 1,
+    });
+    expect(out.topics.flatMap((t) => t.problems.map((x) => x.title))).not.toContain('Delta');
     expect(out.strip).toEqual({
       // p1, p2 and p3 of the four attempted; the others solved none.
       solved: { value: 3, attempted: 4, cohortMedian: 0 },
@@ -234,7 +254,8 @@ suite('member problems section against PostgreSQL', () => {
     const [t1, t2, t3] = out.topics;
     expect(t1).toMatchObject({
       selfStudyMinutes: 80, plannedMinutes: 80, problemSeconds: 3400, attempted: 3, solved: 3, firstTryPct: 33,
-      medianSolveSeconds: 600, unmeasured: 1, sawSolutionFirst: 1, reading: 'STUDY_CONFIRMED',
+      // 80 min of study and a third at the first submission: nothing to read.
+      medianSolveSeconds: 600, unmeasured: 1, sawSolutionFirst: 1, reading: null, includesEarlierTime: false,
     });
     expect(t1!.items.map((i) => [i.title, i.minutes, i.outcome])).toEqual([['Item s1', 50, 'DONE_EASY'], ['Item s2', 30, 'DOUBTS']]);
     expect(t1!.problems.map((p) => [p.title, p.submissions, p.activeSeconds, p.activeSecondsAtFirstSolve, p.result])).toEqual([
@@ -244,7 +265,8 @@ suite('member problems section against PostgreSQL', () => {
     ]);
     expect(t2).toMatchObject({
       selfStudyMinutes: 30, problemSeconds: 400, attempted: 1, solved: 1, firstTryPct: 100, medianSolveSeconds: 300,
-      sawSolutionFirst: 0, reading: 'ALREADY_KNEW_IT',
+      // One attempted problem is not enough to read.
+      sawSolutionFirst: 0, reading: null,
     });
     expect(t2!.items.map((i) => i.title)).toEqual(['Item s2']);
     // The stuck item is listed and counts no self-study.
@@ -264,7 +286,7 @@ suite('member problems section against PostgreSQL', () => {
     expect(stored.code).toBe('# a p3 ACCEPTED\n');
   });
 
-  it('reads the last seven days: submissions and study of the window, active time of the cycle', async () => {
+  it('reads the last seven days: submissions, study and active time of the problems touched in the window', async () => {
     const out = await read('a', 'main', '7d');
     expect(out.strip).toMatchObject({
       // p1 (solved before, submitted again) and p4.
@@ -273,34 +295,93 @@ suite('member problems section against PostgreSQL', () => {
       failedSubmissions: { value: 2, cohortMedian: 0 },
       medianTimeToSolve: { seconds: 300, unmeasured: 0 },
       sawSolutionFirst: { value: 0, cohortMedian: 0 },
-      // s4 was completed in the window; the time on problems is the cycle's.
-      hoursInvested: { selfStudyMinutes: 35, problemSeconds: 3900, totalMinutes: 100, cohortMedianMinutes: 10 },
+      // s4 was completed in the window; p1 (400 s) and p4 (500 s) were last active in it.
+      // Nobody else touched a problem or completed study this week.
+      hoursInvested: { selfStudyMinutes: 35, problemSeconds: 900, totalMinutes: 50, cohortMedianMinutes: 0 },
     });
+    expect(out.problemsWithoutTopic).toBe(1);
+    // A reading uses the whole cycle.
+    expect(out.topics.map((t) => [t.label, t.reading])).toEqual([['Topic 1', null], ['Topic 2', null]]);
     const t1 = out.topics[0]!;
-    expect(t1).toMatchObject({ selfStudyMinutes: 0, plannedMinutes: 0, attempted: 1, solved: 1, problemSeconds: 3400 });
-    expect(t1.problems.map((p) => [p.title, p.submissions, p.result])).toEqual([
-      ['Alpha', 1, 'FIRST_TRY'], ['Beta', 0, 'NO_SUBMISSION'], ['Gamma', 0, 'NO_SUBMISSION'],
-    ]);
+    expect(t1).toMatchObject({ selfStudyMinutes: 0, plannedMinutes: 0, attempted: 1, solved: 1, problemSeconds: 400 });
+    // Beta and Gamma were solved earlier in the cycle and not touched this week.
+    expect(t1.problems.map((p) => [p.title, p.submissions, p.activeSeconds, p.result])).toEqual([['Alpha', 1, 400, 'FIRST_TRY']]);
     // Only the failure is in the window: it is the one shown, as the member's second on the problem.
     expect(t1.problems[0]!.code).toMatchObject({ submissionId: shown.a_p1_last, ordinal: 2, verdict: 'WRONG_ANSWER' });
-    expect(t1.problems[1]!.code).toBeNull();
+  });
+
+  it('shows a member with nothing this week as no time on problems, with the section kept', async () => {
+    const out = await read('b', 'main', '7d');
+    expect(out.hasActivity).toBe(true);
+    expect(out.strip.solved).toMatchObject({ value: 0, attempted: 0 });
+    expect(out.strip.hoursInvested).toMatchObject({ selfStudyMinutes: 0, problemSeconds: 0, totalMinutes: 0 });
+    expect(out.topics).toEqual([]);
+  });
+
+  it('reads a past cycle up to the end of its last day, with nothing from after it', async () => {
+    const out = await read('a', 'past', 'cycle');
+    expect(out).toMatchObject({ cycleId: id('past'), hasActivity: true, cohortSize: 0, studiedTopicsWithoutProblems: 0, problemsWithoutTopic: 0 });
+    expect(out.strip).toEqual({
+      // p2 failed on 20 October, p5 accepted in September. p2 was accepted in the next cycle.
+      solved: { value: 1, attempted: 2, cohortMedian: null },
+      firstTry: { pct: 100, count: 1, cohortMedianPct: null },
+      failedSubmissions: { value: 1, cohortMedian: null },
+      medianTimeToSolve: { seconds: 200, unmeasured: 0, cohortMedianSeconds: null },
+      sawSolutionFirst: { value: 0, cohortMedian: null },
+      // s3; s4 was completed after the cycle ended. Only p5 was last active in the cycle.
+      hoursInvested: { selfStudyMinutes: 55, problemSeconds: 250, totalMinutes: 59, cohortMedianMinutes: null },
+    });
+    expect(out.topics.map((t) => t.label)).toEqual(['Topic 1', 'Topic 3']);
+    const [t1, t3] = out.topics;
+    // Beta as it was then: one failed submission, no time counted, not solved.
+    expect(t1!.problems).toEqual([
+      expect.objectContaining({ title: 'Beta', submissions: 1, activeSeconds: 0, activeSecondsAtFirstSolve: null, result: 'NOT_SOLVED' }),
+    ]);
+    expect(t1!.problems[0]!.code).toMatchObject({ ordinal: 1, verdict: 'WRONG_ANSWER', createdAt: '2026-10-20T12:00:00.000Z' });
+    expect(t3).toMatchObject({ selfStudyMinutes: 55, problemSeconds: 250, attempted: 1, solved: 1, includesEarlierTime: true });
+    expect(t3!.problems).toEqual([
+      expect.objectContaining({ title: 'Epsilon', submissions: 1, activeSeconds: 250, includesEarlierTime: true, result: 'FIRST_TRY' }),
+    ]);
+    expect(t3!.problems[0]!.code).toMatchObject({ submissionId: shown.a_p5_accepted });
+    // Nothing stored after the last day of the cycle is in the answer.
+    const end = at('2026-10-25T23:59:59.999').getTime();
+    for (const problem of out.topics.flatMap((t) => t.problems)) {
+      if (problem.code) expect(new Date(problem.code.createdAt).getTime()).toBeLessThanOrEqual(end);
+    }
+  });
+
+  it('counts a submission of the last day of a cycle and not one of the day after', async () => {
+    await newMember('e', ['past']);
+    await submit('e', 'p1', 'WRONG_ANSWER', '2026-10-25T23:59:59');
+    await submit('e', 'p1', 'ACCEPTED', '2026-10-26T00:00:00');
+    await progress('e', 'p1', { activeSeconds: 80, viewed: '2026-10-26T00:00:00', last: '2026-10-25T23:59:59' });
+    const out = await read('e', 'past', 'cycle');
+    expect(out.strip.solved).toMatchObject({ value: 0, attempted: 1 });
+    expect(out.strip.failedSubmissions.value).toBe(1);
+    // The solution was opened the day after.
+    expect(out.strip.sawSolutionFirst.value).toBe(0);
+    expect(out.strip.hoursInvested.problemSeconds).toBe(80);
+    // Member e is now in the cohort of member a for that cycle.
+    expect((await read('a', 'past', 'cycle')).cohortSize).toBe(1);
   });
 
   it('reads every cycle of the member without a cohort', async () => {
     const out = await read('a', 'main', 'all');
     expect(out.cohortSize).toBe(0);
     expect(out.strip).toEqual({
-      solved: { value: 3, attempted: 4, cohortMedian: null },
-      firstTry: { pct: 33, count: 1, cohortMedianPct: null },
+      // p5 of the earlier cycle is the fifth attempted and the fourth solved.
+      solved: { value: 4, attempted: 5, cohortMedian: null },
+      firstTry: { pct: 50, count: 2, cohortMedianPct: null },
       // The failure on p2 from before the cycle is counted.
       failedSubmissions: { value: 6, cohortMedian: null },
-      medianTimeToSolve: { seconds: 600, unmeasured: 1, cohortMedianSeconds: null },
+      // 200, 300 and 900.
+      medianTimeToSolve: { seconds: 300, unmeasured: 1, cohortMedianSeconds: null },
       sawSolutionFirst: { value: 1, cohortMedian: null },
-      // s3 was completed in the earlier cycle: 115 + 55.
-      hoursInvested: { selfStudyMinutes: 170, problemSeconds: 3900, totalMinutes: 235, cohortMedianMinutes: null },
+      // s3 was completed in the earlier cycle: 115 + 55. 3900 + 250 s on problems.
+      hoursInvested: { selfStudyMinutes: 170, problemSeconds: 4150, totalMinutes: 239, cohortMedianMinutes: null },
     });
-    // 55 min of study there, and its one problem solved after opening the solution.
-    expect(out.topics[2]).toMatchObject({ label: 'Topic 3', selfStudyMinutes: 55, reading: 'LITTLE_STUDY_STUCK' });
+    // 55 min of study there; of its two problems, one was solved after opening the solution.
+    expect(out.topics[2]).toMatchObject({ label: 'Topic 3', selfStudyMinutes: 55, attempted: 2, solved: 2, reading: null, includesEarlierTime: false });
     expect(out.topics[0]!.problems[1]).toMatchObject({ title: 'Beta', submissions: 2 });
   });
 
@@ -317,8 +398,8 @@ suite('member problems section against PostgreSQL', () => {
       // 1200 s on p1; the 700 s on p2 are from before the cycle. The others: 180 and 0.
       hoursInvested: { selfStudyMinutes: 60, problemSeconds: 1200, totalMinutes: 80, cohortMedianMinutes: 90 },
     });
-    // 60 min of study, one problem attempted and not solved.
-    expect(out.topics.map((t) => [t.label, t.reading])).toEqual([['Topic 1', 'LITTLE_STUDY_STUCK'], ['Topic 2', null]]);
+    // One attempted problem is not enough to read.
+    expect(out.topics.map((t) => [t.label, t.reading])).toEqual([['Topic 1', null], ['Topic 2', null]]);
     expect(out.topics[0]!.problems).toEqual([
       expect.objectContaining({ title: 'Alpha', submissions: 2, result: 'NOT_SOLVED', activeSeconds: 1200 }),
     ]);
@@ -359,7 +440,7 @@ suite('member problems section against PostgreSQL', () => {
     statements = 0;
     await read('a', 'main', 'cycle');
     const before = statements;
-    expect(before).toBeGreaterThan(0);
+    expect(before).toBe(STATEMENTS_PER_REQUEST);
 
     for (let i = 0; i < 6; i += 1) {
       const name = `x${i}`;

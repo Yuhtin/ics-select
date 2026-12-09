@@ -25,8 +25,16 @@ export type SubmissionStat = {
   code: { submissionId: string; ordinal: number; verdict: ProblemVerdict; createdAt: Date } | null;
 };
 
-/** One member's active time on one problem. */
-export type ActiveStat = { userId: string; problemId: string; activeSeconds: number };
+/** One member's active time on one problem whose latest activity is in the cycle. */
+export type ActiveStat = {
+  userId: string;
+  problemId: string;
+  activeSeconds: number;
+  /** The latest activity is in the range. The time counts only then. */
+  inRange: boolean;
+  /** The problem was first opened before the cycle started. */
+  openedBefore: boolean;
+};
 
 /** One self-study item of a member's plan. Items that are themselves a problem are not self-study and are not given here. */
 export type StudyRow = {
@@ -38,6 +46,8 @@ export type StudyRow = {
   completedAt: Date | null;
   /** The reported minutes, else the scheduled ones, else the estimate of the material. */
   minutes: number;
+  /** The member reported the minutes. */
+  reported: boolean;
   topicIds: string[];
 };
 
@@ -53,6 +63,8 @@ export type MemberProblemsInput = {
   cohortIds: readonly string[];
   /** Set for the 7-day range: self-study counts when it was completed from this instant on. */
   windowStart: Date | null;
+  /** False for the 7-day range: a reading uses the whole cycle, so no topic gets one. */
+  readings: boolean;
   submissions: readonly SubmissionStat[];
   active: readonly ActiveStat[];
   study: readonly StudyRow[];
@@ -133,7 +145,14 @@ function selfStudyOf(rows: readonly StudyRow[], windowStart: Date | null): Study
 }
 
 const minutesOf = (items: readonly StudyItem[]): number => items.reduce((sum, i) => sum + (i.counted ? i.minutes : 0), 0);
-const secondsOf = (rows: readonly ActiveStat[]): number => rows.reduce((sum, a) => sum + a.activeSeconds, 0);
+/**
+ * Minutes the member spent on the material, for the reading: a skipped item
+ * with no reported minutes is completed self-study, and no time was spent on it.
+ */
+const spentMinutesOf = (items: readonly StudyItem[]): number =>
+  minutesOf(items.filter((i) => !(i.outcome === 'SKIPPED' && !i.reported)));
+/** Active time of the problems whose latest activity is in the range. */
+const secondsOf = (rows: readonly ActiveStat[]): number => rows.reduce((sum, a) => sum + (a.inRange ? a.activeSeconds : 0), 0);
 
 function groupByUser<T extends { userId: string }>(rows: readonly T[]): Map<string, T[]> {
   const out = new Map<string, T[]>();
@@ -162,6 +181,7 @@ export function buildMemberProblems(input: MemberProblemsInput): {
   strip: MemberProblemsStrip;
   topics: MemberProblemsTopic[];
   studiedTopicsWithoutProblems: number;
+  problemsWithoutTopic: number;
 } {
   const { memberId, cohortIds, windowStart } = input;
   const submissionsBy = groupByUser(input.submissions);
@@ -214,7 +234,15 @@ export function buildMemberProblems(input: MemberProblemsInput): {
   const ownActive = activeBy.get(memberId) ?? [];
   const ownStudy = selfStudyOf(studyBy.get(memberId) ?? [], windowStart);
   const statOf = new Map(ownSubmissions.map((s) => [s.problemId, s]));
-  const activeOf = new Map(ownActive.map((a) => [a.problemId, a.activeSeconds]));
+  const activeInRange = ownActive.filter((a) => a.inRange && a.activeSeconds > 0);
+  const activeOf = new Map(activeInRange.map((a) => [a.problemId, a.activeSeconds]));
+  const openedBefore = new Set(activeInRange.filter((a) => a.openedBefore).map((a) => a.problemId));
+
+  // Problems worked on in the range that no listed topic covers.
+  const topicIds = new Set(input.topics.map((t) => t.id));
+  const inSomeTopic = new Set(input.problems.filter((p) => p.topicIds.some((id) => topicIds.has(id))).map((p) => p.id));
+  const workedIds = new Set([...ownSubmissions.filter((s) => s.submissions > 0).map((s) => s.problemId), ...activeOf.keys()]);
+  const problemsWithoutTopic = [...workedIds].filter((id) => !inSomeTopic.has(id)).length;
 
   const topics: MemberProblemsTopic[] = [];
   let studiedTopicsWithoutProblems = 0;
@@ -242,6 +270,7 @@ export function buildMemberProblems(input: MemberProblemsInput): {
           title: p.title,
           submissions: stat?.submissions ?? 0,
           activeSeconds: activeOf.get(p.id) ?? 0,
+          includesEarlierTime: openedBefore.has(p.id),
           activeSecondsAtFirstSolve: stat && isSolved(stat) ? stat.activeSecondsAtFirstSolve : null,
           result: resultOf(stat),
           code: code && { ...code, createdAt: code.createdAt.toISOString() },
@@ -255,28 +284,33 @@ export function buildMemberProblems(input: MemberProblemsInput): {
       selfStudyMinutes,
       plannedMinutes: items.reduce((sum, i) => sum + i.minutes, 0),
       problemSeconds: worked.reduce((sum, p) => sum + (activeOf.get(p.id) ?? 0), 0),
+      includesEarlierTime: worked.some((p) => openedBefore.has(p.id)),
       attempted: totals.attempted,
       solved: totals.solved,
       firstTryPct: totals.firstTryPct,
       medianSolveSeconds: totals.medianSolveSeconds,
       unmeasured: totals.unmeasured,
       sawSolutionFirst: totals.sawSolutionFirst,
-      reading: readTopic({
-        selfStudyMinutes,
-        attempted: totals.attempted,
-        solved: totals.solved,
-        firstTryPct: totals.firstTryPct,
-        sawSolutionFirst: totals.sawSolutionFirst,
-      }),
+      reading: input.readings
+        ? readTopic({
+            selfStudyMinutes: spentMinutesOf(items),
+            attempted: totals.attempted,
+            solved: totals.solved,
+            firstTryPct: totals.firstTryPct,
+            sawSolutionFirst: totals.sawSolutionFirst,
+          })
+        : null,
       items: items.map((i) => ({ planItemId: i.planItemId, title: i.title, minutes: i.minutes, outcome: i.outcome })),
       problems,
     });
   }
 
   return {
-    hasActivity: ownSubmissions.length > 0 || secondsOf(ownActive) > 0,
+    // Over the cycle, whatever the range: the section stays for a member with a quiet week.
+    hasActivity: ownSubmissions.length > 0 || ownActive.some((a) => a.activeSeconds > 0),
     strip,
     topics,
     studiedTopicsWithoutProblems,
+    problemsWithoutTopic,
   };
 }

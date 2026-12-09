@@ -58,12 +58,12 @@ const EMPTY_STRIP: MemberProblemsResponse['strip'] = {
  * members of the same cycle.
  *
  * The cycle and the range are resolved as the cockpit resolves them. `cycle`
- * covers the cycle from the Monday of its first week until now, `7d` the last
- * seven days of it, `all` every cycle the member was in, without a cohort.
- * The range applies to submissions by the time they were stored and to
- * self-study by the time it was completed. Active time on a problem has no
- * daily history: it is counted whole, in the cycle of its latest activity, so
- * `7d` shows the same active time as `cycle`.
+ * covers the cycle from the Monday of its first week until now or the end of
+ * its last day, whichever comes first; `7d` the last seven days of that;
+ * `all` every cycle the member was in, without a cohort. The range applies to
+ * submissions by the time they were stored and to self-study by the time it
+ * was completed. Active time on a problem has no daily history: it is counted
+ * whole, for the problems whose latest activity is in the range.
  *
  * The number of queries does not depend on the size of the cohort, of the
  * plans or of the catalog.
@@ -96,6 +96,7 @@ export class MemberProblemsService {
         strip: EMPTY_STRIP,
         topics: [],
         studiedTopicsWithoutProblems: 0,
+        problemsWithoutTopic: 0,
       };
     }
 
@@ -122,16 +123,18 @@ export class MemberProblemsService {
     const userIds = [memberId, ...cohortIds];
 
     const scopeStart = allCycles ? null : mondayUTC(cycle.startsAt);
+    // `endsAt` is the UTC midnight that starts the last day of the cycle.
+    const until = allCycles ? now : new Date(Math.min(now.getTime(), cycle.endsAt.getTime() + DAY_MS - 1));
     const windowStart = range === '7d' ? new Date(now.getTime() - 7 * DAY_MS) : null;
     // Submissions count from the later of the two starts.
     const rangeStart =
       windowStart && scopeStart ? new Date(Math.max(windowStart.getTime(), scopeStart.getTime())) : scopeStart;
 
     const [submissionRows, active, plans, problems, topics] = await Promise.all([
-      this.submissionStats(userIds, scopeStart, rangeStart, now),
-      this.activeStats(userIds, scopeStart, now),
+      this.submissionStats(userIds, scopeStart, rangeStart, until),
+      this.activeStats(userIds, scopeStart, rangeStart, until),
       this.prisma.weeklyPlan.findMany({
-        where: { userId: { in: userIds }, cycleId: { in: cycleIds } },
+        where: { userId: { in: userIds }, cycleId: { in: cycleIds }, weekStart: { lte: until } },
         orderBy: { weekStart: 'asc' },
         select: {
           userId: true,
@@ -183,22 +186,28 @@ export class MemberProblemsService {
     const study: StudyRow[] = plans.flatMap((plan) =>
       plan.items
         .filter((item) => item.libraryItem.problem === null)
-        .map((item) => ({
-          userId: plan.userId,
-          planItemId: item.id,
-          libraryItemId: item.libraryItemId,
-          title: item.libraryItem.title,
-          outcome: item.outcome,
-          completedAt: item.completedAt,
-          minutes: item.actualMinutes ?? item.scheduledMinutes ?? item.libraryItem.estimatedMinutes ?? 0,
-          topicIds: item.libraryItem.topics.map((t) => t.topicId),
-        })),
+        .map((item) => {
+          // An item completed after the end of the range was still open in it.
+          const later = item.completedAt !== null && item.completedAt.getTime() > until.getTime();
+          return {
+            userId: plan.userId,
+            planItemId: item.id,
+            libraryItemId: item.libraryItemId,
+            title: item.libraryItem.title,
+            outcome: later ? ('PENDING' as const) : item.outcome,
+            completedAt: later ? null : item.completedAt,
+            minutes: item.actualMinutes ?? item.scheduledMinutes ?? item.libraryItem.estimatedMinutes ?? 0,
+            reported: !later && item.actualMinutes !== null,
+            topicIds: item.libraryItem.topics.map((t) => t.topicId),
+          };
+        }),
     );
 
     const built = buildMemberProblems({
       memberId,
       cohortIds,
       windowStart,
+      readings: range !== '7d',
       submissions,
       active,
       study,
@@ -218,7 +227,8 @@ export class MemberProblemsService {
    * the range and how many of them failed, the position and the time of the
    * first accepted one among all the member's submissions on the problem up to
    * `until`, the submission "View code" opens (the last accepted one in the
-   * range, else the last one), and the member's progress on the problem.
+   * range, else the last one), and the member's progress on the problem as it
+   * was at `until`.
    */
   private submissionStats(
     userIds: string[],
@@ -228,6 +238,7 @@ export class MemberProblemsService {
   ): Promise<SubmissionRow[]> {
     const scope = utcText(scopeStart);
     const from = utcText(rangeStart);
+    const end = utcText(until);
     return this.prisma.$queryRaw<SubmissionRow[]>(Prisma.sql`
       WITH ranked AS (
         SELECT s."id", s."userId", s."problemId", s."verdict", s."createdAt",
@@ -236,7 +247,7 @@ export class MemberProblemsService {
                (${from}::timestamp IS NULL OR s."createdAt" >= ${from}::timestamp) AS "inRange"
         FROM "ProblemSubmission" s
         WHERE s."userId" = ANY(${userIds}::text[])
-          AND s."createdAt" <= ${utcText(until)}::timestamp
+          AND s."createdAt" <= ${end}::timestamp
       ),
       totals AS (
         SELECT r."userId", r."problemId",
@@ -258,23 +269,37 @@ export class MemberProblemsService {
       SELECT t."userId", t."problemId", t."submissions", t."failed", t."acceptedAtSubmission", t."firstAcceptedAt",
              sh."id" AS "codeSubmissionId", sh."position"::int AS "codeOrdinal",
              sh."verdict"::text AS "codeVerdict", sh."createdAt" AS "codeCreatedAt",
-             g."solutionViewedAt", g."firstSolvedAt", g."activeSecondsAtFirstSolve"
+             CASE WHEN g."solutionViewedAt" <= ${end}::timestamp THEN g."solutionViewedAt" END AS "solutionViewedAt",
+             CASE WHEN g."firstSolvedAt" <= ${end}::timestamp THEN g."firstSolvedAt" END AS "firstSolvedAt",
+             g."activeSecondsAtFirstSolve"
       FROM totals t
       LEFT JOIN shown sh ON sh."userId" = t."userId" AND sh."problemId" = t."problemId"
       LEFT JOIN "ProblemProgress" g ON g."userId" = t."userId" AND g."problemId" = t."problemId"
       ORDER BY t."userId", t."problemId"`);
   }
 
-  /** Per member and problem: the active time, for the problems whose latest activity is in the scope. */
-  private activeStats(userIds: string[], scopeStart: Date | null, until: Date): Promise<ActiveStat[]> {
+  /**
+   * Per member and problem whose latest activity is in the scope and not after
+   * `until`: the active time, whether that activity is in the range, and
+   * whether the problem was first opened before the scope started.
+   */
+  private activeStats(
+    userIds: string[],
+    scopeStart: Date | null,
+    rangeStart: Date | null,
+    until: Date,
+  ): Promise<ActiveStat[]> {
     const scope = utcText(scopeStart);
+    const from = utcText(rangeStart);
     return this.prisma.$queryRaw<ActiveStat[]>(Prisma.sql`
-      SELECT g."userId", g."problemId", g."activeSeconds"
+      SELECT g."userId", g."problemId", g."activeSeconds",
+             (${from}::timestamp IS NULL OR g."lastActiveAt" >= ${from}::timestamp) AS "inRange",
+             (${scope}::timestamp IS NOT NULL AND g."firstOpenedAt" < ${scope}::timestamp) AS "openedBefore"
       FROM "ProblemProgress" g
       WHERE g."userId" = ANY(${userIds}::text[])
         AND g."activeSeconds" > 0
-        AND COALESCE(g."lastActiveAt", g."firstOpenedAt") <= ${utcText(until)}::timestamp
-        AND (${scope}::timestamp IS NULL OR COALESCE(g."lastActiveAt", g."firstOpenedAt") >= ${scope}::timestamp)
+        AND g."lastActiveAt" <= ${utcText(until)}::timestamp
+        AND (${scope}::timestamp IS NULL OR g."lastActiveAt" >= ${scope}::timestamp)
       ORDER BY g."userId", g."problemId"`);
   }
 }

@@ -25,7 +25,11 @@ export type MemberProblemsStrip = {
   medianTimeToSolve: { seconds: number | null; unmeasured: number; cohortMedianSeconds: number | null };
   /** Attempted problems whose official solution was opened before solving, or opened and not solved. */
   sawSolutionFirst: { value: number; cohortMedian: number | null };
-  /** Completed self-study plus active time on problems. */
+  /**
+   * Completed self-study plus active time on problems. Active time has no
+   * daily history: a problem's whole active time counts when its latest
+   * activity is in the range.
+   */
   hoursInvested: {
     selfStudyMinutes: number;
     problemSeconds: number;
@@ -46,8 +50,10 @@ export type MemberProblemsTopicProblem = {
   title: string;
   /** Submissions in the range. */
   submissions: number;
-  /** Active time on the problem, whole. */
+  /** Active time on the problem, whole, when its latest activity is in the range; else 0. */
   activeSeconds: number;
+  /** The problem was first opened before the cycle started: its active time includes time from before the cycle. */
+  includesEarlierTime: boolean;
   /** Active time up to the first accepted submission; null when not solved or not measured. */
   activeSecondsAtFirstSolve: number | null;
   result: MemberProblemResult;
@@ -62,6 +68,8 @@ export type MemberProblemsTopic = {
   /** Minutes of every self-study item listed for the topic, completed or not. */
   plannedMinutes: number;
   problemSeconds: number;
+  /** One of the problems counted in `problemSeconds` was first opened before the cycle started. */
+  includesEarlierTime: boolean;
   attempted: number;
   solved: number;
   firstTryPct: number | null;
@@ -69,6 +77,7 @@ export type MemberProblemsTopic = {
   /** Solved problems of the topic with no measured time. */
   unmeasured: number;
   sawSolutionFirst: number;
+  /** Null when there is not enough to read, and always in the 7-day range: a reading uses the whole cycle. */
   reading: TopicReading | null;
   items: MemberProblemsTopicItem[];
   problems: MemberProblemsTopicProblem[];
@@ -89,4 +98,6 @@ export type MemberProblemsResponse = {
   topics: MemberProblemsTopic[];
   /** Topics with completed self-study and no problem to practise on; they are not listed. */
   studiedTopicsWithoutProblems: number;
+  /** Problems the member worked on in the range that belong to no topic; they count in the strip and are in no row. */
+  problemsWithoutTopic: number;
 };
