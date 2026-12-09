@@ -1,11 +1,27 @@
 import { orderingTopicOf, sortLibraryItems } from '../library/sort';
-import {
-  isAvailableProblem,
-  type ProblemDifficulty,
-  type ProblemListEntryDto,
-  type ProblemStatus,
-  type ProblemTopicDto,
+import type {
+  ComingSoonProblemDto,
+  ProblemDifficulty,
+  ProblemListItemDto,
+  ProblemStatus,
+  ProblemTopicDto,
 } from '../queries/problems';
+
+/** A row of the list: a problem of the platform, or one still to come. */
+export type AvailableEntry = ProblemListItemDto & { available: true };
+export type ComingSoonEntry = ComingSoonProblemDto & { available: false };
+export type ProblemListEntry = AvailableEntry | ComingSoonEntry;
+
+/** The rows of the list from the two answers of the API: the problems of the platform, then the ones still to come. */
+export function listEntries(problems: readonly ProblemListItemDto[], comingSoon: readonly ComingSoonProblemDto[] = []): ProblemListEntry[] {
+  return [
+    ...problems.map((p): AvailableEntry => ({ ...p, available: true })),
+    ...comingSoon.map((p): ComingSoonEntry => ({ ...p, available: false })),
+  ];
+}
+
+/** True for a problem that can be solved on the platform. */
+export const isAvailable = (p: ProblemListEntry): p is AvailableEntry => p.available;
 
 export const DIFFICULTIES: readonly ProblemDifficulty[] = ['EASY', 'MEDIUM', 'HARD'];
 export const STATUSES: readonly ProblemStatus[] = ['NOT_STARTED', 'ATTEMPTED', 'SOLVED'];
@@ -54,31 +70,34 @@ export function writeProblemFilters(filters: ProblemFilters): string {
 }
 
 /** The problems `filters.availableOnly` lets through: all of them, or only the ones on the platform. */
-export function inScope<T extends ProblemListEntryDto>(problems: readonly T[], filters: Pick<ProblemFilters, 'availableOnly'>): T[] {
-  return filters.availableOnly ? problems.filter((p) => isAvailableProblem(p)) : [...problems];
+export function inScope<T extends ProblemListEntry>(problems: readonly T[], filters: Pick<ProblemFilters, 'availableOnly'>): T[] {
+  return filters.availableOnly ? problems.filter((p) => isAvailable(p)) : [...problems];
 }
 
 /** Every topic that some problem covers, in study sequence. */
-export function topicsOf(problems: readonly ProblemListEntryDto[]): ProblemTopicDto[] {
+export function topicsOf(problems: readonly ProblemListEntry[]): ProblemTopicDto[] {
   const bySlug = new Map<string, ProblemTopicDto>();
   for (const p of problems) for (const t of p.topics) if (!bySlug.has(t.slug)) bySlug.set(t.slug, t);
   return [...bySlug.values()].sort((a, b) => a.topicOrder - b.topicOrder || a.label.localeCompare(b.label));
 }
 
 /** `filters` with a topic that no listed problem covers taken as no topic filter. */
-export function knownFilters(filters: ProblemFilters, problems: readonly ProblemListEntryDto[]): ProblemFilters {
+export function knownFilters(filters: ProblemFilters, problems: readonly ProblemListEntry[]): ProblemFilters {
   const known = filters.topic !== null && inScope(problems, filters).some((p) => p.topics.some((t) => t.slug === filters.topic));
   return known ? filters : { ...filters, topic: null };
 }
 
 /**
  * The problems that match `filters`, in the learning order of the library
- * surfaces; within a topic, the ones on the platform come first. A topic
- * filter matches any topic the problem covers and orders the list by that
- * topic's rows. A status filter matches only problems on the platform: the
- * others have no status.
+ * surfaces. A topic filter matches any topic the problem covers and orders
+ * the list by that topic's rows. A status filter matches only problems on
+ * the platform: the others have no status.
+ *
+ * With the problems still to come listed, each topic shows the ones on the
+ * platform first and the others after them. Each of the two groups keeps the
+ * order of the shared comparator (`sortLibraryItems`), untouched.
  */
-export function visibleProblems(problems: readonly ProblemListEntryDto[], filters: ProblemFilters): ProblemListEntryDto[] {
+export function visibleProblems(problems: readonly ProblemListEntry[], filters: ProblemFilters): ProblemListEntry[] {
   const topicOrder: Record<string, number> = {};
   let focusedTopicId: string | null = null;
   for (const p of problems) {
@@ -91,14 +110,15 @@ export function visibleProblems(problems: readonly ProblemListEntryDto[], filter
     (p) =>
       (!filters.topic || p.topics.some((t) => t.slug === filters.topic)) &&
       (!filters.difficulty || p.difficulty === filters.difficulty) &&
-      (!filters.status || (isAvailableProblem(p) && p.status === filters.status)),
+      (!filters.status || (isAvailable(p) && p.status === filters.status)),
   );
-  const topicRank = (p: ProblemListEntryDto) => {
+  const topicRank = (p: ProblemListEntry) => {
     const row = orderingTopicOf(p, focusedTopicId);
     return row ? topicOrder[row.slug] ?? 999 : 999;
   };
-  // The sort is stable: within a topic and an availability, the learning order stays.
+  // The second sort only groups and is stable: within a topic and an
+  // availability, the order the shared comparator gave stays.
   return sortLibraryItems(matching, topicOrder, focusedTopicId).sort(
-    (a, b) => topicRank(a) - topicRank(b) || Number(!isAvailableProblem(a)) - Number(!isAvailableProblem(b)),
+    (a, b) => topicRank(a) - topicRank(b) || Number(!isAvailable(a)) - Number(!isAvailable(b)),
   );
 }

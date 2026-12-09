@@ -22,15 +22,15 @@ const catalogue = [
   { slug: 'top-k-frequent-elements', title: 'Top K Frequent Elements', difficulty: 'MEDIUM', topics: [ARRAY(20), HASHMAP, topic('heap', 'Heaps', 8, false, 1)] },
   { slug: 'two-sum', title: 'Two Sum', difficulty: 'EASY', topics: [ARRAY(8), HASHMAP] },
 ];
-// Library problems with no editor on the platform, as the API appends them: no slug and no status.
-const soon = (title: string, slug: string, difficulty: string, topics: ReturnType<typeof topic>[]) => ({
-  available: false, title, url: `https://leetcode.com/problems/${slug}/`, difficulty, topics,
+// Library problems with no editor on the platform, as their own route returns them: no slug and no status.
+const soon = (number: number, title: string, slug: string, difficulty: string, topics: ReturnType<typeof topic>[]) => ({
+  number, title, url: `https://leetcode.com/problems/${slug}/`, difficulty, topics,
 });
 const COMING_SOON = [
-  soon('LeetCode 15 — 3Sum', '3sum', 'MEDIUM', [ARRAY(15)]),
-  soon('LeetCode 100 — Same Tree', 'same-tree', 'EASY', [topic('tree', 'Trees', 6, true, 8)]),
-  soon('LeetCode 1046 — Last Stone Weight', 'last-stone-weight', 'EASY', [topic('heap', 'Heaps', 8, true, 5)]),
-  soon('LeetCode 217 — Contains Duplicate', 'contains-duplicate', 'EASY', [ARRAY(7), HASHMAP]),
+  soon(15, '3Sum', '3sum', 'MEDIUM', [ARRAY(15)]),
+  soon(217, 'Contains Duplicate', 'contains-duplicate', 'EASY', [ARRAY(7), HASHMAP]),
+  soon(1046, 'Last Stone Weight', 'last-stone-weight', 'EASY', [topic('heap', 'Heaps', 8, true, 5)]),
+  soon(100, 'Same Tree', 'same-tree', 'EASY', [topic('tree', 'Trees', 6, true, 8)]),
 ];
 const LEARNING_ORDER = ['Two Sum', 'Group Anagrams', 'Top K Frequent Elements', 'Kth Largest Element', 'Scratch Pad'];
 
@@ -53,8 +53,10 @@ type MockOptions = {
   /** The member's status per slug before anything is submitted. */
   statuses?: Record<string, Status>;
   problems?: typeof catalogue;
-  /** Problems of the library that are not on the platform, listed after the others. */
+  /** Answer of the coming-soon route. Left out, the API is one without that route: 404, as for an unknown slug. */
   comingSoon?: typeof COMING_SOON;
+  /** The coming-soon route fails with this status until the test clears `comingSoonFailure.status`. */
+  comingSoonFails?: number;
   /** Replaces the Python runner with one that answers from a marker in the code. */
   fakeRunner?: boolean;
   /** Submissions of two-sum the member already has, newest first. */
@@ -84,6 +86,7 @@ async function mockProblems(page: Page, options: MockOptions = {}) {
   // Holds the answer to the battery request until the test lets it go.
   let releaseBattery: () => void = () => undefined;
   const batteryGate = { hold: false, release: () => releaseBattery() };
+  const comingSoonFailure = { status: options.comingSoonFails ?? 0 };
   await page.addInitScript(() => localStorage.setItem('ics_access_token', 'problems-token'));
   if (options.fakeRunner) {
     await page.addInitScript(() => {
@@ -131,11 +134,14 @@ async function mockProblems(page: Page, options: MockOptions = {}) {
     requests.push(`${req.method()} ${path}`);
     if (path === '/me') return route.fulfill({ json: member });
     if (path === '/problems') {
-      const available = (options.problems ?? catalogue).map((p) => ({ ...p, status: statusOf(p.slug) }));
-      // Rows of the platform carry the flag only when the answer also has the other kind.
-      return route.fulfill({
-        json: options.comingSoon ? [...available.map((p) => ({ ...p, available: true })), ...options.comingSoon] : available,
-      });
+      return route.fulfill({ json: (options.problems ?? catalogue).map((p) => ({ ...p, status: statusOf(p.slug) })) });
+    }
+    if (path === '/problems/coming-soon') {
+      if (comingSoonFailure.status) {
+        return route.fulfill({ status: comingSoonFailure.status, json: { error: { code: 'INTERNAL', message: 'boom' } } });
+      }
+      if (options.comingSoon) return route.fulfill({ json: options.comingSoon });
+      return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'problem not found' } } });
     }
     if (path === '/problems/two-sum') return route.fulfill({ json: twoSum });
     if (path === '/problems/two-sum/progress') {
@@ -166,11 +172,14 @@ async function mockProblems(page: Page, options: MockOptions = {}) {
     if (found) return route.fulfill({ json: found });
     return route.fulfill({ json: {} });
   });
-  return { requests, batteryGate };
+  return { requests, batteryGate, comingSoonFailure };
 }
 
 const rows = (page: Page) => page.getByTestId('problem-row');
 const soonRows = (page: Page) => page.getByTestId('coming-soon-row');
+const COMING_SOON_REQUEST = 'GET /problems/coming-soon';
+const difficultyRight = (item: ReturnType<typeof rows>) =>
+  item.getByTestId('problem-difficulty').evaluate((el) => el.getBoundingClientRect().right);
 const availableChip = (page: Page) => page.getByRole('button', { name: 'Available here', exact: true });
 const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
 const titles = (page: Page) => page.getByTestId('problem-title');
@@ -556,8 +565,8 @@ test('a submit still preparing when the editor goes away does not start a run', 
   await expect(page.getByTestId('verdict')).toHaveText('Accepted');
 });
 
-test('problems that are not on the platform stay hidden until Available here is turned off', async ({ page }) => {
-  await mockProblems(page, { statuses: { 'two-sum': 'SOLVED' }, comingSoon: COMING_SOON });
+test('problems that are not on the platform are asked for and listed only with Available here turned off', async ({ page }) => {
+  const { requests } = await mockProblems(page, { statuses: { 'two-sum': 'SOLVED' }, comingSoon: COMING_SOON });
   await page.goto('/me/problems');
   await expect(rows(page)).toHaveCount(5);
   await expect(soonRows(page)).toHaveCount(0);
@@ -566,6 +575,7 @@ test('problems that are not on the platform stay hidden until Available here is 
   // Only what can be solved here is counted and offered as a topic.
   await expect(page.getByTestId('problems-summary')).toHaveText('1 of 5 solved');
   await expect(topicSelect(page).locator('option')).toHaveText(['All topics', 'Arrays', 'Hash Maps', 'Heaps']);
+  expect(requests).not.toContain(COMING_SOON_REQUEST);
 
   await availableChip(page).click();
   await expect(page).toHaveURL(/\/me\/problems\?available=0$/);
@@ -574,13 +584,14 @@ test('problems that are not on the platform stay hidden until Available here is 
   await expect(rows(page)).toHaveCount(5);
   // Within a topic the available problems come first, each part in learning order.
   await expect(titles(page)).toHaveText([
-    'Two Sum', 'Group Anagrams', 'Top K Frequent Elements', 'LeetCode 217 — Contains Duplicate', 'LeetCode 15 — 3Sum',
-    'LeetCode 100 — Same Tree',
-    'Kth Largest Element', 'LeetCode 1046 — Last Stone Weight',
+    'Two Sum', 'Group Anagrams', 'Top K Frequent Elements', 'Contains Duplicate', '3Sum',
+    'Same Tree',
+    'Kth Largest Element', 'Last Stone Weight',
     'Scratch Pad',
   ]);
   await expect(page.getByTestId('problems-summary')).toHaveText('1 of 5 solved');
   await expect(topicSelect(page).locator('option')).toHaveText(['All topics', 'Arrays', 'Hash Maps', 'Trees', 'Heaps']);
+  expect(requests.filter((r) => r === COMING_SOON_REQUEST)).toHaveLength(1);
 
   await page.reload();
   await expect(soonRows(page)).toHaveCount(4);
@@ -591,11 +602,56 @@ test('problems that are not on the platform stay hidden until Available here is 
   await expect(soonRows(page)).toHaveCount(0);
 });
 
+test('with an API that has no coming soon route the list works and the filter stays usable', async ({ page }) => {
+  const { requests } = await mockProblems(page, { statuses: { 'two-sum': 'SOLVED' } });
+  await page.goto('/me/problems');
+  await expect(titles(page)).toHaveText(LEARNING_ORDER);
+
+  await availableChip(page).click();
+  await expect(page).toHaveURL(/\/me\/problems\?available=0$/);
+  await expect(availableChip(page)).toHaveAttribute('aria-pressed', 'false');
+  expect(requests).toContain(COMING_SOON_REQUEST);
+  // The 404 is taken as no coming soon rows: the same list, and nothing reported.
+  await expect(titles(page)).toHaveText(LEARNING_ORDER);
+  await expect(soonRows(page)).toHaveCount(0);
+  await expect(page.getByText('Could not load', { exact: false })).toHaveCount(0);
+  await expect(page.getByTestId('problems-summary')).toHaveText('1 of 5 solved');
+
+  await chip(page, 'Status', 'Solved').click();
+  await expect(page).toHaveURL(/\?status=SOLVED&available=0$/);
+  await expect(titles(page)).toHaveText(['Two Sum']);
+  await row(page, 'Two Sum').getByRole('link').click();
+  await expect(page).toHaveURL(/\/me\/problems\/two-sum$/);
+
+  await page.goto('/me/problems?topic=tree&available=0');
+  await expect(titles(page)).toHaveText(LEARNING_ORDER);
+  await expect(topicSelect(page)).toHaveValue('');
+  await availableChip(page).click();
+  await expect(page).toHaveURL(/\/me\/problems$/);
+  await expect(rows(page)).toHaveCount(5);
+});
+
+test('a failed load of the coming soon problems says so, keeps the list and can be retried', async ({ page }) => {
+  const { comingSoonFailure } = await mockProblems(page, { comingSoon: COMING_SOON, comingSoonFails: 500 });
+  await page.goto('/me/problems?available=0');
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not load the coming soon problems.' });
+  await expect(alert).toBeVisible();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(soonRows(page)).toHaveCount(0);
+
+  comingSoonFailure.status = 0;
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await expect(soonRows(page)).toHaveCount(4);
+  await expect(alert).toHaveCount(0);
+});
+
 test('a coming soon row has no status and no page here, only the way to LeetCode', async ({ page }) => {
   await mockProblems(page, { comingSoon: COMING_SOON });
   await page.goto('/me/problems?available=0');
   const item = soonRows(page).filter({ hasText: 'Contains Duplicate' });
-  await expect(item).toContainText('Coming soon · Arrays · Hash Maps');
+  // The title reads like the ones of the platform; the number goes with the details.
+  await expect(item.getByTestId('problem-title')).toHaveText('Contains Duplicate');
+  await expect(item).toContainText('Coming soon · LeetCode 217 · Arrays · Hash Maps');
   await expect(item).toContainText('Easy');
   await expect(item).not.toHaveAttribute('data-status');
   await expect(item.locator('svg')).toHaveCount(1);
@@ -618,10 +674,10 @@ test('topic and difficulty filter the coming soon rows too, and a status leaves 
   // A topic covered only by problems still to come.
   await topicSelect(page).selectOption('tree');
   await expect(page).toHaveURL(/\?topic=tree&available=0$/);
-  await expect(titles(page)).toHaveText(['LeetCode 100 — Same Tree']);
+  await expect(titles(page)).toHaveText(['Same Tree']);
   await expect(rows(page)).toHaveCount(0);
 
-  // Listing only the available problems drops a topic none of them covers.
+  // Listing only the available problems drops a topic none of them covers, in the address too.
   await availableChip(page).click();
   await expect(page).toHaveURL(/\/me\/problems$/);
   await expect(topicSelect(page)).toHaveValue('');
@@ -629,14 +685,12 @@ test('topic and difficulty filter the coming soon rows too, and a status leaves 
 
   await availableChip(page).click();
   await topicSelect(page).selectOption('heap');
-  await expect(titles(page)).toHaveText(['Top K Frequent Elements', 'Kth Largest Element', 'LeetCode 1046 — Last Stone Weight']);
+  await expect(titles(page)).toHaveText(['Top K Frequent Elements', 'Kth Largest Element', 'Last Stone Weight']);
   await chip(page, 'Difficulty', 'Easy').click();
-  await expect(titles(page)).toHaveText(['LeetCode 1046 — Last Stone Weight']);
+  await expect(titles(page)).toHaveText(['Last Stone Weight']);
 
   await topicSelect(page).selectOption('');
-  await expect(titles(page)).toHaveText([
-    'Two Sum', 'LeetCode 217 — Contains Duplicate', 'LeetCode 100 — Same Tree', 'LeetCode 1046 — Last Stone Weight',
-  ]);
+  await expect(titles(page)).toHaveText(['Two Sum', 'Contains Duplicate', 'Same Tree', 'Last Stone Weight']);
   await chip(page, 'Status', 'Solved').click();
   await expect(titles(page)).toHaveText(['Two Sum']);
   await chip(page, 'Status', 'Not started').click();
@@ -647,26 +701,55 @@ test('topic and difficulty filter the coming soon rows too, and a status leaves 
   await expect(soonRows(page)).toHaveCount(4);
 });
 
-test('a link to a topic that only has coming soon problems lists them when it says so', async ({ page }) => {
+test('a topic in the address that only coming soon problems cover never disagrees with the list', async ({ page }) => {
   await mockProblems(page, { comingSoon: COMING_SOON });
   await page.goto('/me/problems?topic=tree&available=0');
-  await expect(titles(page)).toHaveText(['LeetCode 100 — Same Tree']);
+  await expect(titles(page)).toHaveText(['Same Tree']);
   await expect(topicSelect(page)).toHaveValue('tree');
+  // A change of another filter keeps the topic.
+  await chip(page, 'Difficulty', 'Easy').click();
+  await expect(page).toHaveURL(/\?topic=tree&difficulty=EASY&available=0$/);
+  await expect(titles(page)).toHaveText(['Same Tree']);
+  // Turning the filter back on takes the topic out of the address.
+  await availableChip(page).click();
+  await expect(page).toHaveURL(/\/me\/problems\?difficulty=EASY$/);
+  await expect(topicSelect(page)).toHaveValue('');
+  await expect(titles(page)).toHaveText(['Two Sum']);
 
+  // Without the coming soon rows the topic names nothing: no topic filter, and the next change drops it.
   await page.goto('/me/problems?topic=tree');
   await expect(topicSelect(page)).toHaveValue('');
   await expect(rows(page)).toHaveCount(5);
   await expect(soonRows(page)).toHaveCount(0);
+  await chip(page, 'Difficulty', 'Hard').click();
+  await expect(page).toHaveURL(/\/me\/problems\?difficulty=HARD$/);
+  await expect(titles(page)).toHaveText(['Kth Largest Element']);
 });
 
 test('with nothing available yet the list says so and still offers what is coming', async ({ page }) => {
   await mockProblems(page, { problems: [], comingSoon: COMING_SOON });
   await page.goto('/me/problems');
-  await expect(page.getByText('No problems available here yet.')).toBeVisible();
-  await expect(page.getByTestId('problems-summary')).toHaveText('0 of 0 solved');
+  await expect(page.getByText('No problems yet.')).toBeVisible();
   await availableChip(page).click();
   await expect(soonRows(page)).toHaveCount(4);
+  await expect(page.getByTestId('problems-summary')).toHaveText('0 of 0 solved');
 });
+
+for (const width of [1280, 767, 640]) {
+  test(`the difficulty sits in the same column in both kinds of row at ${width}px`, async ({ page }) => {
+    await mockProblems(page, { statuses: { 'two-sum': 'SOLVED', 'group-anagrams': 'ATTEMPTED' }, comingSoon: COMING_SOON });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/me/problems?available=0');
+    await expect(soonRows(page)).toHaveCount(4);
+    const expected = await difficultyRight(row(page, 'Two Sum'));
+    for (const title of ['Group Anagrams', 'Kth Largest Element']) {
+      expect(await difficultyRight(row(page, title)), title).toBeCloseTo(expected, 0);
+    }
+    for (const title of ['Contains Duplicate', '3Sum', 'Same Tree', 'Last Stone Weight']) {
+      expect(await difficultyRight(soonRows(page).filter({ hasText: title })), title).toBeCloseTo(expected, 0);
+    }
+  });
+}
 
 for (const width of [767, 390, 320]) {
   test(`coming soon rows fit and keep their action at ${width}px`, async ({ page }) => {

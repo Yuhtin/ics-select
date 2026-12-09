@@ -11,6 +11,7 @@ import type {
   SubmissionSummary,
 } from '@ics-select/shared';
 import { apiFetch } from '../api/client';
+import { comingSoonOrNone } from '../problems/coming-soon';
 
 export type ProblemDto = {
   slug: string;
@@ -63,8 +64,6 @@ export type LinkedProblem = {
 };
 
 export type ProblemListItemDto = {
-  /** Absent in answers of an API that lists only problems of the platform. */
-  available?: true;
   slug: string;
   title: string;
   difficulty: ProblemDifficulty | null;
@@ -72,26 +71,36 @@ export type ProblemListItemDto = {
   status: ProblemStatus;
 };
 
+/** Every problem, with the signed-in member's status on each. */
+export function useProblems() {
+  return useQuery({
+    queryKey: problemKeys.list,
+    queryFn: () => apiFetch<ProblemListItemDto[]>('/problems'),
+    retry: false,
+  });
+}
+
 /** A LeetCode problem of the library that has no editor on the platform yet. */
 export type ComingSoonProblemDto = {
-  available: false;
+  /** Title without the `LeetCode <number> — ` prefix. */
   title: string;
+  /** LeetCode problem number, when known. */
+  number: number | null;
   /** The problem page on LeetCode. */
   url: string;
   difficulty: ProblemDifficulty | null;
   topics: ProblemTopicDto[];
 };
 
-export type ProblemListEntryDto = ProblemListItemDto | ComingSoonProblemDto;
-
-/** True for a problem that can be solved on the platform. */
-export const isAvailableProblem = (p: ProblemListEntryDto): p is ProblemListItemDto => p.available !== false;
-
-/** Every problem, with the signed-in member's status on each, and the ones still to come. */
-export function useProblems() {
+/**
+ * The problems still to come. Asked for only while the list shows them
+ * (`enabled`); an API without the route answers as if there were none.
+ */
+export function useComingSoonProblems(enabled: boolean) {
   return useQuery({
-    queryKey: problemKeys.list,
-    queryFn: () => apiFetch<ProblemListEntryDto[]>('/problems'),
+    queryKey: problemKeys.comingSoon,
+    queryFn: () => comingSoonOrNone(() => apiFetch<unknown>('/problems/coming-soon')),
+    enabled,
     retry: false,
   });
 }
@@ -103,6 +112,7 @@ const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
   list: ['problem-list'] as const,
+  comingSoon: ['problem-list', 'coming-soon'] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
