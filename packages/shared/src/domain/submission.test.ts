@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { judge, type CaseExecution } from './judge';
 import {
+  SUBMISSION_CASE_DISPLAY_BOUNDS,
+  describeFailedCase,
   SUBMISSION_ACTUAL_BOUNDS,
   SUBMISSION_CODE_MAX_LENGTH,
   SUBMISSION_ERROR_MAX_LENGTH,
@@ -76,6 +78,42 @@ describe('buildSubmissionInput', () => {
     expect(buildSubmissionInput(CODE, 'python', judgement).elapsedMs).toBe(4);
   });
 
+  it('a constraint violation reports the rule message and no output', () => {
+    const judgement = judge(CASES, [ok([0, 1]), ok(null, { violation: 'This problem does not allow sorting.' })], 'EXACT');
+    expect(buildSubmissionInput(CODE, 'python', judgement)).toMatchObject({
+      verdict: 'CONSTRAINT_VIOLATED', passed: 1,
+      failedCase: { index: 1, actual: null, actualOmitted: false, error: 'This problem does not allow sorting.' },
+    });
+  });
+
+  it('caps each case at the per-case time limit', () => {
+    const judgement = judge(CASES, [ok([0, 1], { elapsedMs: 10_450 }), ok([1, 2], { elapsedMs: 12_000 }), ok([0, 1], { elapsedMs: 7 })], 'EXACT');
+    const input = buildSubmissionInput(CODE, 'python', judgement);
+    expect(input.elapsedMs).toBe(20_007);
+    expect(SubmissionInputSchema.safeParse(input)).toMatchObject({ success: true });
+  });
+
+  it('replaces U+0000 and unpaired surrogates in the code, the message and the output', () => {
+    const NUL = '\u0000';
+    const LONE = '\ud800';
+    const code = `x = "${NUL}${LONE}"\n`;
+    const wrongAnswer = buildSubmissionInput(code, 'python', judge(CASES, [ok({ [`k${NUL}`]: [`a${LONE}b`, '😀'] })], 'EXACT'));
+    expect(wrongAnswer.code).toBe('x = "\ufffd\ufffd"\n');
+    expect(wrongAnswer.failedCase?.actual).toEqual({ 'k\ufffd': ['a\ufffdb', '😀'] });
+    const runtimeError = buildSubmissionInput(code, 'python', judge(CASES, [ok(null, { error: `boom ${NUL}${LONE}` })], 'EXACT'));
+    expect(runtimeError.failedCase?.error).toBe('boom \ufffd\ufffd');
+    for (const input of [wrongAnswer, runtimeError]) {
+      expect(SubmissionInputSchema.safeParse(input)).toMatchObject({ success: true });
+    }
+  });
+
+  it('a message cut in the middle of a surrogate pair stays storable', () => {
+    const error = 'e'.repeat(SUBMISSION_ERROR_MAX_LENGTH - 1) + '😀';
+    const input = buildSubmissionInput(CODE, 'python', judge(CASES, [ok(null, { error })], 'EXACT'));
+    expect(input.failedCase?.error).toHaveLength(SUBMISSION_ERROR_MAX_LENGTH);
+    expect(SubmissionInputSchema.safeParse(input)).toMatchObject({ success: true });
+  });
+
   it('always produces a body the schema accepts', () => {
     const big = 'x'.repeat(SUBMISSION_ACTUAL_BOUNDS.maxSize + 1);
     const runs: CaseExecution[][] = [
@@ -129,6 +167,12 @@ describe('SubmissionInputSchema', () => {
     ['an output above the stored limit', { ...wrong, failedCase: { ...wrong.failedCase, actual: 'x'.repeat(SUBMISSION_ACTUAL_BOUNDS.maxSize + 1) } }],
     ['a missing output field', { ...wrong, failedCase: { index: 1, actualOmitted: false, error: null } }],
     ['an error message above the limit', { ...runtime, failedCase: { ...runtime.failedCase, error: 'e'.repeat(SUBMISSION_ERROR_MAX_LENGTH + 1) } }],
+    ['code with U+0000', { ...accepted, code: 'x = "\u0000"' }],
+    ['code with an unpaired surrogate', { ...accepted, code: 'x = "\udc00"' }],
+    ['a message with U+0000', { ...runtime, failedCase: { ...runtime.failedCase, error: 'boom\u0000' } }],
+    ['a message with an unpaired surrogate', { ...runtime, failedCase: { ...runtime.failedCase, error: 'boom\ud83d' } }],
+    ['an output string with U+0000', { ...wrong, failedCase: { ...wrong.failedCase, actual: ['a\u0000'] } }],
+    ['an output key with an unpaired surrogate', { ...wrong, failedCase: { ...wrong.failedCase, actual: { 'k\ud800': 1 } } }],
     ['a negative time', { ...accepted, elapsedMs: -1 }],
     ['a time above the limit of the executed cases', { ...wrong, elapsedMs: 20_001 }],
     ['an unknown field', { ...accepted, verified: true }],
@@ -137,5 +181,26 @@ describe('SubmissionInputSchema', () => {
     ['a non-object', 'ACCEPTED'],
   ])('rejects %s', (_label, input) => {
     expect(valid(input)).toBe(false);
+  });
+});
+
+describe('describeFailedCase', () => {
+  const storedCase = { index: 1, actual: [0, 1], actualOmitted: false, error: null };
+
+  it('adds the input and expected output of the case', () => {
+    expect(describeFailedCase(storedCase, { args: [[3, 2, 4], 6], expected: [1, 2] })).toEqual({
+      ...storedCase, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false,
+    });
+  });
+
+  it.each([
+    ['the input', { args: [Array.from({ length: SUBMISSION_CASE_DISPLAY_BOUNDS.maxSize }, () => 1)], expected: [1] }],
+    ['the expected output', { args: [[1]], expected: 'x'.repeat(SUBMISSION_CASE_DISPLAY_BOUNDS.maxSize + 1) }],
+  ])('omits the case when %s exceeds the display bounds', (_label, batteryCase) => {
+    expect(describeFailedCase(storedCase, batteryCase)).toEqual({ ...storedCase, args: null, expected: null, caseOmitted: true });
+  });
+
+  it('omits the case when the battery has none at that position', () => {
+    expect(describeFailedCase(storedCase, null)).toMatchObject({ args: null, expected: null, caseOmitted: true });
   });
 });

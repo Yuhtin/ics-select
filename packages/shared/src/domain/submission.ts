@@ -11,45 +11,41 @@ import {
   type JsonValue,
   type Judgement,
   type ProblemLanguage,
+  type Verdict,
 } from './judge.js';
+import { isStorableJson, isStorableText, toStorableJson, toStorableText } from './storable-text.js';
 
 export const SUBMISSION_CODE_MAX_LENGTH = 50_000;
 export const SUBMISSION_ERROR_MAX_LENGTH = 4_000;
 /** Limits for the stored output of the failing case. */
 export const SUBMISSION_ACTUAL_BOUNDS: JsonBounds = { maxDepth: 32, maxSize: 10_000 };
+/**
+ * Limits for the failing case's input and expected output when a submission
+ * is read. A larger case is reported as omitted instead of being sent.
+ */
+export const SUBMISSION_CASE_DISPLAY_BOUNDS: JsonBounds = { maxDepth: 32, maxSize: 4_000 };
 
-// Every verdict a stored submission can have. It covers the judge's verdicts
-// and is declared on its own because it mirrors the database enum.
-export const SUBMISSION_VERDICTS = [
-  'ACCEPTED',
-  'WRONG_ANSWER',
-  'TIME_LIMIT_EXCEEDED',
-  'RUNTIME_ERROR',
-  'CONSTRAINT_VIOLATED',
-] as const;
-export type SubmissionVerdict = (typeof SUBMISSION_VERDICTS)[number];
-
-// Fails to compile if the judge gains a verdict that cannot be stored.
-const JUDGE_VERDICTS: readonly SubmissionVerdict[] = VERDICTS;
-void JUDGE_VERDICTS;
-
-/** Verdicts whose failing case carries a message instead of an output. */
-const hasMessage = (verdict: string): boolean =>
-  verdict !== 'ACCEPTED' && verdict !== 'WRONG_ANSWER' && verdict !== 'TIME_LIMIT_EXCEEDED';
+/** Error code of a Submit whose case count differs from the problem's battery. */
+export const BATTERY_MISMATCH_CODE = 'BATTERY_MISMATCH';
 
 export const EVALUATION_ORIGINS = ['BROWSER'] as const;
 export type EvaluationOrigin = (typeof EVALUATION_ORIGINS)[number];
+
+/** Verdicts whose failing case carries a message instead of an output. */
+const hasMessage = (verdict: Verdict): boolean => verdict === 'RUNTIME_ERROR' || verdict === 'CONSTRAINT_VIOLATED';
+
+const STORABLE = 'must not contain U+0000 or unpaired surrogates';
 
 const FailedCaseInputSchema = z
   .object({
     index: z.number().int().min(0),
     actual: z.custom<JsonValue>(
-      (v) => isBoundedJson(v, SUBMISSION_ACTUAL_BOUNDS),
-      'must be a JSON value within the size and depth limits',
+      (v) => isBoundedJson(v, SUBMISSION_ACTUAL_BOUNDS) && isStorableJson(v),
+      'must be a JSON value within the size and depth limits, without U+0000 or unpaired surrogates',
     ),
     /** True when the output was left out because it exceeds the limits. */
     actualOmitted: z.boolean(),
-    error: z.string().max(SUBMISSION_ERROR_MAX_LENGTH).nullable(),
+    error: z.string().max(SUBMISSION_ERROR_MAX_LENGTH).refine(isStorableText, STORABLE).nullable(),
   })
   .strict();
 
@@ -61,8 +57,8 @@ const FailedCaseInputSchema = z
 export const SubmissionInputSchema = z
   .object({
     language: z.enum(PROBLEM_LANGUAGES),
-    code: z.string().min(1).max(SUBMISSION_CODE_MAX_LENGTH),
-    verdict: z.enum(SUBMISSION_VERDICTS),
+    code: z.string().min(1).max(SUBMISSION_CODE_MAX_LENGTH).refine(isStorableText, STORABLE),
+    verdict: z.enum(VERDICTS),
     passed: z.number().int().min(0),
     total: z.number().int().min(1),
     failedCase: FailedCaseInputSchema.nullable(),
@@ -103,20 +99,25 @@ export const SubmissionInputSchema = z
 
 export type SubmissionInput = z.infer<typeof SubmissionInputSchema>;
 
-/** The failing case as stored and shown: what the case was and what the code produced. */
-export interface SubmissionFailedCase {
-  index: number;
-  args: JsonValue[];
-  expected: JsonValue;
-  actual: JsonValue;
-  actualOmitted: boolean;
-  error: string | null;
+/** What is stored about the failing case: its position and what the code produced. */
+export type StoredFailedCase = NonNullable<SubmissionInput['failedCase']>;
+
+/**
+ * The failing case as shown: the stored part plus the case's input and
+ * expected output, read from the battery by position. When they exceed
+ * SUBMISSION_CASE_DISPLAY_BOUNDS, or the battery no longer has that
+ * position, `caseOmitted` is true and both are null.
+ */
+export interface SubmissionFailedCase extends StoredFailedCase {
+  args: JsonValue[] | null;
+  expected: JsonValue | null;
+  caseOmitted: boolean;
 }
 
 export interface SubmissionSummary {
   id: string;
   language: ProblemLanguage;
-  verdict: SubmissionVerdict;
+  verdict: Verdict;
   passed: number;
   total: number;
   elapsedMs: number;
@@ -130,23 +131,58 @@ export interface SubmissionDetail extends SubmissionSummary {
   verified: boolean;
 }
 
-/** Builds the Submit body from the judgement of a run against the full battery. */
+/** Joins a stored failing case with its case from the battery, within the display bounds. */
+export function describeFailedCase(
+  stored: StoredFailedCase,
+  batteryCase: { args: JsonValue[]; expected: JsonValue } | null | undefined,
+): SubmissionFailedCase {
+  const shown =
+    !!batteryCase &&
+    isBoundedJson(batteryCase.args, SUBMISSION_CASE_DISPLAY_BOUNDS) &&
+    isBoundedJson(batteryCase.expected, SUBMISSION_CASE_DISPLAY_BOUNDS);
+  return {
+    index: stored.index,
+    actual: stored.actual,
+    actualOmitted: stored.actualOmitted,
+    error: stored.error,
+    args: shown ? batteryCase.args : null,
+    expected: shown ? batteryCase.expected : null,
+    caseOmitted: !shown,
+  };
+}
+
+/**
+ * Builds the Submit body from the judgement of a run against the full
+ * battery. Text produced by the member's code is made storable, each case's
+ * time is capped at the per-case limit, and an output above the stored limit
+ * is left out.
+ */
 export function buildSubmissionInput(code: string, language: ProblemLanguage, judgement: Judgement): SubmissionInput {
-  const elapsedMs = Math.round(judgement.cases.reduce((sum, c) => sum + c.elapsedMs, 0));
-  const base = { language, code, verdict: judgement.verdict, passed: judgement.passed, total: judgement.total, elapsedMs };
+  const elapsedMs = Math.round(
+    judgement.cases.reduce((sum, c) => sum + Math.min(Math.max(c.elapsedMs, 0), CASE_TIME_LIMIT_MS), 0),
+  );
+  const base = {
+    language,
+    code: toStorableText(code),
+    verdict: judgement.verdict,
+    passed: judgement.passed,
+    total: judgement.total,
+    elapsedMs,
+  };
   const failed = judgement.failedIndex === null ? undefined : judgement.cases[judgement.failedIndex];
   if (!failed || judgement.verdict === 'ACCEPTED') return { ...base, failedCase: null };
 
   const isWrongAnswer = judgement.verdict === 'WRONG_ANSWER';
+  // Checked before it is copied, so an oversized output is never walked twice.
   const keepsActual = isWrongAnswer && isBoundedJson(failed.actual, SUBMISSION_ACTUAL_BOUNDS);
   return {
     ...base,
     failedCase: {
       index: failed.index,
-      actual: keepsActual ? failed.actual : null,
+      actual: keepsActual ? toStorableJson(failed.actual) : null,
       actualOmitted: isWrongAnswer && !keepsActual,
       error: hasMessage(judgement.verdict)
-        ? (failed.error ?? 'Unknown error').slice(0, SUBMISSION_ERROR_MAX_LENGTH)
+        ? toStorableText((failed.error ?? 'Unknown error').slice(0, SUBMISSION_ERROR_MAX_LENGTH))
         : null,
     },
   };
