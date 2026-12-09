@@ -7,7 +7,7 @@ import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard.js';
 import { ProblemProgressService } from './problem-progress.service.js';
 import { ProblemSubmissionsService } from './problem-submissions.service.js';
 import { ProblemsService } from './problems.service.js';
-import { memberId, problemSlug, submissionId } from './route-params.js';
+import { COMING_SOON_PATH, memberId, problemSlug, submissionId } from './route-params.js';
 
 // An invalid body is answered with 400 here, in the standard error envelope.
 function parseSubmission(body: unknown): SubmissionInput {
@@ -38,6 +38,15 @@ export class ProblemsController {
   @Get()
   list(@CurrentUser() user: JwtStrategyPayload) {
     return this.service.list(user.sub);
+  }
+
+  /**
+   * The LeetCode problems of the library that are not on the platform yet.
+   * Declared before `:slug`, and `coming-soon` is not a problem slug.
+   */
+  @Get(COMING_SOON_PATH)
+  comingSoon() {
+    return this.service.comingSoon();
   }
 
   @Get(':slug')
