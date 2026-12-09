@@ -5,6 +5,7 @@ import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { twoSum } from './two-sum';
 import { validAnagram } from './valid-anagram';
+import { validPalindrome } from './valid-palindrome';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -13,4 +14,5 @@ export const PROBLEMS: ProblemSeed[] = [
   productOfArrayExceptSelf,
   validAnagram,
   containsDuplicate,
+  validPalindrome,
 ];
