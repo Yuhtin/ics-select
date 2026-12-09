@@ -63,5 +63,15 @@ jobs:
       - name: Unit tests (api)
         run: pnpm --filter @ics-select/api test
 
+      # Structure of every authored problem file. Reads no database and runs
+      # no Python; uses the shared package built by the Typecheck step.
+      - name: Validate problem content
+        run: pnpm --filter @ics-select/api validate:problems
+
+      # Every official solution against all of its cases, in the Python
+      # runtime of the installed pyodide package. Nothing is downloaded.
+      - name: Run official solutions of the problems
+        run: pnpm --filter @ics-select/web test:problems
+
       - name: Build
         run: pnpm build
