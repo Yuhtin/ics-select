@@ -120,6 +120,7 @@ describe('ProblemsService.list', () => {
     prisma = {
       problem: { findMany: jest.fn().mockResolvedValue(problems) },
       problemSubmission: { groupBy: jest.fn().mockResolvedValue([]) },
+      libraryItem: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const mod = await Test.createTestingModule({
       providers: [ProblemsService, { provide: PrismaService, useValue: prisma }],
@@ -130,7 +131,7 @@ describe('ProblemsService.list', () => {
   it('lists every problem with difficulty and topics of its library item, the primary topic first', async () => {
     await expect(svc.list('m1')).resolves.toEqual([
       {
-        slug: 'group-anagrams', title: 'Group Anagrams', difficulty: 'MEDIUM', status: 'NOT_STARTED',
+        available: true, slug: 'group-anagrams', title: 'Group Anagrams', difficulty: 'MEDIUM', status: 'NOT_STARTED',
         topics: [
           { id: 't-hash-table', slug: 'hash-table', label: 'HASH-TABLE', isPrimary: true, order: 3, topicOrder: 2 },
           { id: 't-array', slug: 'array', label: 'ARRAY', isPrimary: false, order: null, topicOrder: 1 },
@@ -138,10 +139,10 @@ describe('ProblemsService.list', () => {
         ],
       },
       {
-        slug: 'two-sum', title: 'Two Sum', difficulty: 'EASY', status: 'NOT_STARTED',
+        available: true, slug: 'two-sum', title: 'Two Sum', difficulty: 'EASY', status: 'NOT_STARTED',
         topics: [{ id: 't-array', slug: 'array', label: 'ARRAY', isPrimary: true, order: 1, topicOrder: 1 }],
       },
-      { slug: 'unlinked', title: 'Unlinked', difficulty: null, status: 'NOT_STARTED', topics: [] },
+      { available: true, slug: 'unlinked', title: 'Unlinked', difficulty: null, status: 'NOT_STARTED', topics: [] },
     ]);
     expect(prisma.problem.findMany.mock.calls[0][0].orderBy).toEqual({ title: 'asc' });
   });
@@ -154,7 +155,7 @@ describe('ProblemsService.list', () => {
       { problemId: 'p2', verdict: 'TIME_LIMIT_EXCEEDED' },
     ]);
     const list = await svc.list('m1');
-    expect(list.map((p) => [p.slug, p.status])).toEqual([
+    expect(list.map((p) => p.available && [p.slug, p.status])).toEqual([
       ['group-anagrams', 'SOLVED'], ['two-sum', 'ATTEMPTED'], ['unlinked', 'NOT_STARTED'],
     ]);
   });
@@ -172,6 +173,65 @@ describe('ProblemsService.list', () => {
     expect(Object.keys(select).sort()).toEqual(['id', 'libraryItem', 'slug', 'title']);
     expect(Object.keys(select.libraryItem.select).sort()).toEqual(['difficulty', 'topics']);
     const [dto] = await svc.list('m1');
-    expect(Object.keys(dto!).sort()).toEqual(['difficulty', 'slug', 'status', 'title', 'topics']);
+    expect(Object.keys(dto!).sort()).toEqual(['available', 'difficulty', 'slug', 'status', 'title', 'topics']);
+  });
+
+  describe('LeetCode problems of the library without a problem on the platform', () => {
+    const item = (title: string, url: string | null, o: any = {}) => ({ title, url, difficulty: 'MEDIUM', topics: [], ...o });
+
+    it('follow the available problems, with title, url, difficulty and topics only', async () => {
+      prisma.libraryItem.findMany.mockResolvedValue([
+        item('LeetCode 15 — 3Sum', 'https://leetcode.com/problems/3sum/', {
+          topics: [topicRow('two-pointers', 3, false, 2), topicRow('array', 1, true, 15)],
+        }),
+        item('LeetCode 217 — Contains Duplicate', 'https://leetcode.com/problems/contains-duplicate/', { difficulty: 'EASY' }),
+      ]);
+      const list = await svc.list('m1');
+      expect(list.map((p) => p.available)).toEqual([true, true, true, false, false]);
+      expect(list.slice(3)).toEqual([
+        {
+          available: false, title: 'LeetCode 15 — 3Sum', url: 'https://leetcode.com/problems/3sum/', difficulty: 'MEDIUM',
+          topics: [
+            { id: 't-array', slug: 'array', label: 'ARRAY', isPrimary: true, order: 15, topicOrder: 1 },
+            { id: 't-two-pointers', slug: 'two-pointers', label: 'TWO-POINTERS', isPrimary: false, order: 2, topicOrder: 3 },
+          ],
+        },
+        {
+          available: false, title: 'LeetCode 217 — Contains Duplicate', url: 'https://leetcode.com/problems/contains-duplicate/',
+          difficulty: 'EASY', topics: [],
+        },
+      ]);
+    });
+
+    it('are read in one query: PROBLEM items on leetcode.com/problems/ with no linked problem', async () => {
+      await svc.list('m1');
+      expect(prisma.libraryItem.findMany).toHaveBeenCalledTimes(1);
+      const { where, select, orderBy } = prisma.libraryItem.findMany.mock.calls[0][0];
+      expect(where).toEqual({ format: 'PROBLEM', url: { startsWith: 'https://leetcode.com/problems/' }, problem: { is: null } });
+      expect(Object.keys(select).sort()).toEqual(['difficulty', 'title', 'topics', 'url']);
+      expect(orderBy).toEqual({ title: 'asc' });
+    });
+
+    it('issues the same three queries whatever the number of rows', async () => {
+      prisma.libraryItem.findMany.mockResolvedValue(
+        Array.from({ length: 150 }, (_, i) => item(`LeetCode ${i}`, `https://leetcode.com/problems/p-${i}/`)),
+      );
+      await expect(svc.list('m1')).resolves.toHaveLength(153);
+      expect(prisma.problem.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.problemSubmission.groupBy).toHaveBeenCalledTimes(1);
+      expect(prisma.libraryItem.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('leave out any item whose address is not a LeetCode problem page', async () => {
+      prisma.libraryItem.findMany.mockResolvedValue([
+        item('No url', null),
+        item('Other host', 'https://leetcode.com.example.org/problems/two-sum/'),
+        item('Plain http', 'http://leetcode.com/problems/two-sum/'),
+        item('Not a problem page', 'https://leetcode.com/explore/'),
+        item('Kept', 'https://leetcode.com/problems/3sum/'),
+      ]);
+      const list = await svc.list('m1');
+      expect(list.filter((p) => !p.available).map((p) => p.title)).toEqual(['Kept']);
+    });
   });
 });
