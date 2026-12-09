@@ -157,6 +157,46 @@ describe('problemSeedIssues', () => {
     expect(lines(seed({ functionName: 'class' }))).toEqual(['sum: functionName: "class" is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)']);
   });
 
+  it('accepts only the FUNCTION harness', () => {
+    expect(lines(seed({ harness: 'CLASS' as ProblemSeed['harness'] }))).toEqual([
+      'sum: harness: "CLASS" is not supported yet; the only harness is FUNCTION',
+    ]);
+    expect(lines(seed({ harness: undefined as unknown as ProblemSeed['harness'] }))).toEqual([
+      'sum: harness: "undefined" is not supported yet; the only harness is FUNCTION',
+    ]);
+  });
+
+  it('requires a return type', () => {
+    expect(lines(seed({ returnType: '  ' }))).toEqual(['sum: returnType: is empty']);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, '1', undefined])('refuses the wave %p', (wave) => {
+    expect(lines(seed({ wave: wave as number }))).toEqual([
+      `sum: wave: must be an integer of at least 1, but is ${JSON.stringify(wave)}`,
+    ]);
+  });
+
+  it('accepts a wave from 1 up', () => {
+    expect(lines(seed({ wave: 1 }))).toEqual([]);
+    expect(lines(seed({ wave: 7 }))).toEqual([]);
+  });
+
+  it.each(['target-sum', '2nd', 'for', 'número', ''])('requires each param name to be a Python identifier: "%s"', (name) => {
+    const p = seed({ params: [{ name: 'a', type: 'int' }, { name, type: 'int' }] });
+    expect(lines(p)).toEqual(expect.arrayContaining([
+      `sum: params[1].name: "${name}" is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)`,
+    ]));
+  });
+
+  it('requires the param names to be distinct', () => {
+    const p = seed({
+      params: [{ name: 'a', type: 'int' }, { name: 'a', type: 'int' }],
+      starterCode: 'def add(a, a):\n    pass',
+      solutionCode: 'def add(a, a):\n    return a\n',
+    });
+    expect(lines(p)).toEqual(['sum: params[1].name: "a" is already the name of params[0]']);
+  });
+
   it('requires the starter code to define the declared function', () => {
     expect(lines(seed({ starterCode: 'def other(a, b):\n    pass' }))).toEqual([
       'sum: starterCode: does not define the declared function (no top-level "def add(...)")',

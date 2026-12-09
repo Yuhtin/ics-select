@@ -250,9 +250,29 @@ function checkConstraints(p: ProblemSeed, issue: Report): void {
   }
 }
 
+const NOT_AN_IDENTIFIER = 'is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)';
+
+function checkSignature(p: ProblemSeed, issue: Report): void {
+  if (p.harness !== 'FUNCTION') {
+    issue('harness', `"${String(p.harness)}" is not supported yet; the only harness is FUNCTION`);
+  }
+  if (isBlank(p.returnType)) issue('returnType', 'is empty');
+  if (!Number.isInteger(p.wave) || p.wave < 1) issue('wave', `must be an integer of at least 1, but is ${JSON.stringify(p.wave)}`);
+  const firstAt = new Map<string, number>();
+  for (const [i, param] of p.params.entries()) {
+    if (!isPythonIdentifier(param.name)) {
+      issue(`params[${i}].name`, `"${param.name}" ${NOT_AN_IDENTIFIER}`);
+      continue;
+    }
+    const earlier = firstAt.get(param.name);
+    if (earlier !== undefined) issue(`params[${i}].name`, `"${param.name}" is already the name of params[${earlier}]`);
+    else firstAt.set(param.name, i);
+  }
+}
+
 function checkCode(p: ProblemSeed, issue: Report): void {
   if (!isPythonIdentifier(p.functionName)) {
-    issue('functionName', `"${p.functionName}" is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)`);
+    issue('functionName', `"${p.functionName}" ${NOT_AN_IDENTIFIER}`);
     return;
   }
   const declared = p.params.map((param) => param.name);
@@ -336,6 +356,7 @@ export function problemSeedIssues(p: ProblemSeed): ProblemIssue[] {
   }
   if (isBlank(p.title)) issue('title', 'is empty');
   if (isBlank(p.statement)) issue('statement', 'is empty');
+  checkSignature(p, issue);
   checkCode(p, issue);
   checkComparison(p, issue);
   checkConstraints(p, issue);
