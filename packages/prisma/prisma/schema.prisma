@@ -682,8 +682,10 @@ model ProblemSubmission {
   verdict     ProblemVerdict
   passedCases Int
   totalCases  Int
-  // First failing case: { index, args, expected, actual, actualOmitted, error }. Null when accepted.
+  // First failing case: { index, actual, actualOmitted, error }. Null when accepted.
   failedCase  Json?
+  // Fingerprint of the battery the code was judged against.
+  batteryHash String?
   elapsedMs   Int
   evaluatedBy ProblemEvaluationOrigin @default(BROWSER)
   // True once the result has been reproduced by the platform.

@@ -17,6 +17,7 @@ CREATE TABLE "ProblemSubmission" (
     "passedCases" INTEGER NOT NULL,
     "totalCases" INTEGER NOT NULL,
     "failedCase" JSONB,
+    "batteryHash" TEXT,
     "elapsedMs" INTEGER NOT NULL,
     "evaluatedBy" "ProblemEvaluationOrigin" NOT NULL DEFAULT 'BROWSER',
     "verified" BOOLEAN NOT NULL DEFAULT false,
