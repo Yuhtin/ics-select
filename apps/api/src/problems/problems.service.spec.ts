@@ -47,6 +47,11 @@ describe('ProblemsService', () => {
     });
   });
 
+  it.each(['ANY_ORDER_OUTER', 'ANY_ORDER_NESTED'])('carries the comparison mode %s declared by the problem', async (comparison) => {
+    prisma.problem.findUnique.mockResolvedValue(row({ comparison }));
+    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ comparison });
+  });
+
   it('queries only example cases, in order', async () => {
     await svc.getBySlug('two-sum');
     const { select } = prisma.problem.findUnique.mock.calls[0][0];
