@@ -3,8 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack -p 3000",
-    "build": "next build --turbopack",
+    "dev": "node scripts/copy-pyodide.mjs && next dev --turbopack -p 3000",
+    "build": "node scripts/copy-pyodide.mjs && next build --turbopack",
     "start": "next start -p 3000",
     "lint": "echo \"(web) lint deferred; next lint is deprecated — configure eslint flat config in a future phase\"",
     "typecheck": "tsc --noEmit",
@@ -31,6 +31,7 @@
     "html-to-image": "^1.11.13",
     "lucide-react": "^0.454.0",
     "next": "^15.0.0",
+    "pyodide": "314.0.8",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "temporal-polyfill": "^0.3.2"
