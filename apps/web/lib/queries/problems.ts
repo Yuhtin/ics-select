@@ -117,13 +117,14 @@ export type ProblemSolutionDto = { code: string; explanation: string; progress: 
 
 /**
  * Tells the API the member opened the problem and reads their progress on it.
- * The first open is stored once; later calls only read.
+ * The first open is stored once; later calls only read. Nothing is sent while
+ * `enabled` is false.
  */
-export function useProblemProgress(slug: string) {
+export function useProblemProgress(slug: string, enabled = true) {
   return useQuery({
     queryKey: problemKeys.progress(slug),
     queryFn: () => apiFetch<ProblemProgressDto>(`${path(slug)}/progress`, { method: 'POST' }),
-    enabled: !!slug,
+    enabled: !!slug && enabled,
     staleTime: Infinity,
     // One request per visit: an error answer, a 429 included, is not asked for again on its own.
     retry: false,

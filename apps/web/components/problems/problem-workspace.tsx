@@ -148,7 +148,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   // and the past submissions, and never asks for the interpreter.
   const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
   // Loading the page records the member's first open of the problem, where it can be attempted.
-  const progress = useProblemProgress(problem.slug);
+  const progress = useProblemProgress(problem.slug, hasEditor);
   const busy = activity !== null;
 
   useEffect(() => {
@@ -374,7 +374,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         <div className="min-w-0 space-y-8">
           <ProblemStatement problem={problem} />
           {/* A Submit in flight may solve the problem, so the section waits for its result. */}
-          <ProblemSolution slug={problem.slug} progress={progress.data} disabled={activity === 'submit'} />
+          {/* The solution is offered where the problem can be attempted. */}
+          {hasEditor && (
+            <ProblemSolution slug={problem.slug} progress={progress.data} disabled={activity === 'submit'} />
+          )}
         </div>
 
         {!hasEditor ? (

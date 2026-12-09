@@ -122,6 +122,9 @@ async function mockProblems(page: Page, options: MockOptions = {}) {
       return route.fulfill({ json: (options.problems ?? catalogue).map((p) => ({ ...p, status: statusOf(p.slug) })) });
     }
     if (path === '/problems/two-sum') return route.fulfill({ json: twoSum });
+    if (path === '/problems/two-sum/progress') {
+      return route.fulfill({ json: { firstOpenedAt: '2026-01-01T00:00:00Z', solutionViewedAt: null, firstSolvedAt: null } });
+    }
     if (path === '/problems/two-sum/cases') {
       if (batteryGate.hold) await new Promise<void>((resolve) => (releaseBattery = resolve));
       return route.fulfill({ json: { hash: 'a'.repeat(64), cases: battery } });
@@ -426,6 +429,11 @@ test.describe('on a phone', () => {
     await expect(page.getByTestId('submission-code')).toHaveText(CORRECT);
 
     // Reading replaces nothing: there is no editor, no confirmation and no run.
+    // The official solution is not offered here, and opening the page is not recorded.
+    await expect(page.getByRole('region', { name: 'Solution' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Solution' })).toHaveCount(0);
+    await page.waitForLoadState('networkidle');
+    expect(requests.filter((r) => r.endsWith('/progress') || r.endsWith('/solution'))).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Code editor' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0);
@@ -439,11 +447,14 @@ test.describe('on a phone', () => {
 const editor = (page: Page) => page.getByRole('textbox', { name: 'Code editor' });
 
 test('at 800px the page has a working editor, Run and Submit in one column', async ({ page }) => {
-  await mockProblems(page, { fakeRunner: true });
+  const { requests } = await mockProblems(page, { fakeRunner: true });
   await page.setViewportSize({ width: 800, height: 900 });
   await page.goto('/me/problems/two-sum');
   await expect(editor(page)).toBeVisible();
   await expect(page.getByTestId('computer-required')).toHaveCount(0);
+  // With the editor comes the Solution section, and the open is recorded.
+  await expect(page.getByRole('button', { name: 'Solution' })).toBeVisible();
+  await expect.poll(() => requests).toContain('POST /problems/two-sum/progress');
   // One column: the editor sits below the statement.
   const statement = await page.getByRole('article', { name: 'Statement' }).boundingBox();
   const editorBox = await page.getByRole('region', { name: 'Editor' }).boundingBox();
@@ -467,9 +478,11 @@ test('the gate sits at 768px: one pixel below it the notice replaces the editor'
   await page.setViewportSize({ width: 768, height: 900 });
   await page.goto('/me/problems/two-sum');
   await expect(editor(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Solution' })).toBeVisible();
   await page.setViewportSize({ width: 767, height: 900 });
   await expect(page.getByTestId('computer-required')).toBeVisible();
   await expect(editor(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Solution' })).toHaveCount(0);
 });
 
 test('code typed in the editor is still there after the window narrows and widens again', async ({ page }) => {
@@ -513,7 +526,7 @@ test('a submit still preparing when the editor goes away does not start a run', 
   await expect(page.getByTestId('submission-row')).toHaveCount(0);
   await expect(page.getByText('No submissions yet.')).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(requests.filter((r) => r.startsWith('POST'))).toEqual([]);
+  expect(requests.filter((r) => r === 'POST /problems/two-sum/submissions')).toEqual([]);
   const released = await counters(page);
   expect(released.runs).toBe(0);
   expect(released.disposed).toBe(released.prepared);
