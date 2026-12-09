@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
 import { isPlanWeekCurrent } from '../../common/cycle/current-week.js';
+import { linkedProblemsFor } from '../../problems/linked-problems.js';
 
 @Injectable()
 export class ItemService {
@@ -38,6 +39,9 @@ export class ItemService {
       throw new ForbiddenException('Este item não está na sua semana atual.');
     }
 
+    // The problem solved on the platform for this material, with the caller's own progress on it.
+    const problem = (await linkedProblemsFor(this.prisma, userId, [row.libraryItem.id])).get(row.libraryItem.id) ?? null;
+
     return {
       id: row.id,
       planId: row.weeklyPlanId,
@@ -62,6 +66,7 @@ export class ItemService {
             : null;
         })(),
       },
+      problem,
       carriedFrom: row.carriedFrom
         ? {
             outcome: row.carriedFrom.outcome,

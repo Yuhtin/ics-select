@@ -3,6 +3,7 @@ import type { ItemOutcome } from '@ics-select/prisma';
 import { POSITIVE_OUTCOMES, isPositiveOutcome } from '@ics-select/shared';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
 import { canonicalCompletions } from '../../common/completions/canonical-completions.js';
+import { linkedProblemsFor, type LinkedProblemDto } from '../../problems/linked-problems.js';
 
 const POSITIVE_OUTCOMES_ARR = Array.from(POSITIVE_OUTCOMES) as ItemOutcome[];
 
@@ -20,6 +21,8 @@ type HomeItem = {
   scheduledAt: string | null;
   scheduledMinutes: number | null;
   carriedFromItemId: string | null;
+  /** The problem solved on the platform for this material, with the member's own progress; null when there is none. */
+  problem: LinkedProblemDto | null;
 };
 
 type HeroState =
@@ -126,7 +129,7 @@ function computeStudyTimeSummary(rawItems: any[]): StudyTimeSummary {
   return { actualMinutes, estimatedMinutes, itemsWithTime, itemsTotal };
 }
 
-function toHomeItem(row: any): HomeItem {
+function toHomeItem(row: any, problems: Map<string, LinkedProblemDto>): HomeItem {
   const primaryTopic = (row.libraryItem.topics ?? []).find(
     (t: any) => t.isPrimary,
   );
@@ -148,6 +151,7 @@ function toHomeItem(row: any): HomeItem {
     scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
     scheduledMinutes: row.scheduledMinutes ?? null,
     carriedFromItemId: row.carriedFromItemId ?? null,
+    problem: problems.get(row.libraryItemId) ?? null,
   };
 }
 
@@ -197,7 +201,13 @@ export class HomeService {
       orderBy: [{ scheduledAt: 'asc' }, { order: 'asc' }],
     });
 
-    const items = rawItems.map(toHomeItem);
+    // One lookup for the whole plan, whatever its size.
+    const problems = await linkedProblemsFor(
+      this.prisma,
+      userId,
+      rawItems.map((r) => r.libraryItemId),
+    );
+    const items = rawItems.map((r) => toHomeItem(r, problems));
 
     const today: HomeItem[] = [];
     const late: HomeItem[] = [];

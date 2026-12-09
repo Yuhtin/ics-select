@@ -20,6 +20,9 @@ const makePrismaMock = () => {
       findFirst: jest.fn().mockResolvedValue(null),
     },
     topic: { findMany: jest.fn().mockResolvedValue([]) },
+    problem: { findMany: jest.fn().mockResolvedValue([]) },
+    problemProgress: { findMany: jest.fn().mockResolvedValue([]) },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     __setTodayItems(items: any[]) {
       todayItems = items;
     },
@@ -297,5 +300,69 @@ describe('HomeService', () => {
     prisma.weeklyPlan.findFirst.mockResolvedValue(null);
     const result = await service.getHome('user-1', new Date('2026-04-17T19:00:00Z'));
     expect(result.studyTime).toBeNull();
+  });
+
+  describe('linked problems', () => {
+    const planItem = (n: number, o: Record<string, unknown> = {}) => ({
+      id: `i${n}`, weeklyPlanId: 'plan-1', order: n, outcome: 'PENDING', libraryItemId: `lib-${n}`,
+      reflection: null, completedAt: null, carriedFromItemId: null,
+      scheduledAt: new Date(`2026-04-17T${10 + n}:00:00Z`), scheduledMinutes: 30,
+      libraryItem: { title: `Item ${n}`, format: 'PROBLEM', estimatedMinutes: 30, url: 'https://leetcode.com/x', topics: [] },
+      ...o,
+    });
+    const NOW = new Date('2026-04-17T09:00:00Z');
+
+    it('gives every item a null problem when no material has one', async () => {
+      prisma.weeklyPlan.findFirst.mockResolvedValue(PLAN);
+      prisma.__setTodayItems([planItem(1), planItem(2)]);
+      const result = await service.getHome('user-1', NOW);
+      expect(result.today.map((i) => i.problem)).toEqual([null, null]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it("attaches the linked problem and the member's own progress to the items that have one", async () => {
+      prisma.weeklyPlan.findFirst.mockResolvedValue(PLAN);
+      // The third item is the same material as the first, unscheduled.
+      prisma.__setTodayItems([planItem(1), planItem(2), planItem(3, { libraryItemId: 'lib-1', scheduledAt: null })]);
+      prisma.problem.findMany.mockResolvedValue([{ id: 'p1', slug: 'two-sum', libraryItemId: 'lib-1' }]);
+      prisma.$queryRaw.mockResolvedValue([{ problemId: 'p1', submissions: 2, acceptedAtSubmission: null, firstAcceptedAt: null }]);
+      const result = await service.getHome('user-1', NOW);
+      const attempted = { slug: 'two-sum', status: 'ATTEMPTED', submissions: 2, acceptedAtSubmission: null, solvedAfterViewingSolution: false };
+      expect(result.today.map((i) => i.problem)).toEqual([attempted, null]);
+      expect(result.unscheduled.map((i) => i.problem)).toEqual([attempted]);
+      expect((result.hero as any).item.problem).toEqual(attempted);
+      expect(prisma.problemProgress.findMany.mock.calls[0][0].where.userId).toBe('user-1');
+      expect(prisma.$queryRaw.mock.calls[0][1]).toBe('user-1');
+    });
+
+    it('looks the problems up once for the whole plan', async () => {
+      prisma.weeklyPlan.findFirst.mockResolvedValue(PLAN);
+      const items = Array.from({ length: 12 }, (_, n) => planItem(n));
+      prisma.__setTodayItems(items);
+      prisma.problem.findMany.mockResolvedValue(
+        items.map((i, n) => ({ id: `p${n}`, slug: `problem-${n}`, libraryItemId: i.libraryItemId })),
+      );
+      await service.getHome('user-1', NOW);
+      expect(prisma.problem.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.problemProgress.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the outcome of an item whose problem is solved', async () => {
+      prisma.weeklyPlan.findFirst.mockResolvedValue(PLAN);
+      prisma.__setTodayItems([planItem(1)]);
+      prisma.problem.findMany.mockResolvedValue([{ id: 'p1', slug: 'two-sum', libraryItemId: 'lib-1' }]);
+      prisma.$queryRaw.mockResolvedValue([
+        { problemId: 'p1', submissions: 1, acceptedAtSubmission: 1, firstAcceptedAt: new Date('2026-04-16T10:00:00Z') },
+      ]);
+      const result = await service.getHome('user-1', NOW);
+      expect(result.today[0]).toMatchObject({ outcome: 'PENDING', problem: { status: 'SOLVED' } });
+    });
+
+    it('asks for no problem when there is no plan', async () => {
+      prisma.weeklyPlan.findFirst.mockResolvedValue(null);
+      await service.getHome('user-1', NOW);
+      expect(prisma.problem.findMany).not.toHaveBeenCalled();
+    });
   });
 });
