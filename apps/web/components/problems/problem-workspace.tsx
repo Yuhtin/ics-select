@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Loader2, Monitor, Play, Send } from 'lucide-react';
+import { ExternalLink, Loader2, Monitor, Play, RotateCcw, Send } from 'lucide-react';
 import {
   BATTERY_MISMATCH_CODE,
   SUBMISSION_CODE_MAX_LENGTH,
@@ -28,9 +28,11 @@ import {
   type ProblemDto,
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
+import { useAuth } from '../../lib/auth/auth-context';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { invalidatePlanQueries } from '../../lib/problems/plan-link';
 import { solvedLabel } from '../../lib/problems/progress';
+import { useProblemDraft, type DraftStatus } from '../../lib/problems/use-problem-draft';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
@@ -112,6 +114,14 @@ const ACTIVITY_HINT: Record<Activity, string> = {
   open: 'Opening the submission…',
 };
 
+// Shown beside the language; nothing is shown while the editor holds the starter code.
+const DRAFT_LABEL: Record<DraftStatus, string | null> = {
+  none: null,
+  saved: 'Draft saved',
+  unsaved: 'Draft not saved',
+};
+const DRAFT_UNSAVED_TITLE = 'This browser could not store your code. It stays in the editor while this page is open.';
+
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
 /** Stands where the editor would be on a screen too narrow for it. */
@@ -128,11 +138,33 @@ function ComputerRequired() {
   );
 }
 
+/** Waits for the signed-in member: the draft in the editor is theirs. */
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
+  const { user, isLoading } = useAuth();
+  if (isLoading) {
+    return (
+      <section role="status" className="font-sans text-sm text-fg-mute">
+        Loading…
+      </section>
+    );
+  }
+  return <Workspace key={user?.id ?? ''} problem={problem} memberId={user?.id ?? null} />;
+}
+
+function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: string | null }) {
   const queryClient = useQueryClient();
-  const code = useRef(problem.starterCode);
+  const draft = useProblemDraft({
+    memberId,
+    slug: problem.slug,
+    language: problem.language,
+    starterCode: problem.starterCode,
+  });
+  const code = useRef(draft.initialCode);
   // The editor reads its document once; a new revision remounts it with new code.
-  const [editorDoc, setEditorDoc] = useState({ code: problem.starterCode, revision: 0 });
+  const [editorDoc, setEditorDoc] = useState({ code: draft.initialCode, revision: 0 });
+  // Whether the editor holds something other than the starter code.
+  const [modified, setModified] = useState(draft.initialCode !== problem.starterCode);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [view, setView] = useState<ResultView | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -310,6 +342,19 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     }
   };
 
+  /** Puts `next` in the editor in place of what is there. */
+  const replaceCode = (next: string) => {
+    code.current = next;
+    setModified(next !== problem.starterCode);
+    setEditorDoc((d) => ({ code: next, revision: d.revision + 1 }));
+  };
+
+  const resetCode = () => {
+    setConfirmReset(false);
+    replaceCode(problem.starterCode);
+    draft.reset();
+  };
+
   /** Loads a past submission: its code goes to the editor, its result to the panel. */
   const loadSubmission = async (summary: SubmissionSummary) => {
     if (busy) return;
@@ -318,9 +363,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     setOpenError(null);
     try {
       const submission = await fetchStored(summary.id);
-      code.current = submission.code;
       recorded.current = submission.code;
-      setEditorDoc((d) => ({ code: submission.code, revision: d.revision + 1 }));
+      // The opened code is the draft from now on.
+      replaceCode(submission.code);
+      draft.replace(submission.code);
       setOpenId(submission.id);
       setRunError(null);
       setView({ kind: 'submission', submission, unsaved: null, fromHistory: true });
@@ -354,6 +400,16 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         confirmLabel="Replace code"
         cancelLabel="Keep editing"
         confirmColor="primary"
+      />
+      <ConfirmDialog
+        isOpen={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        onConfirm={resetCode}
+        title="Reset to the starter code?"
+        description="The code in the editor is replaced by the starter code, and your saved draft is removed. Your submissions are kept."
+        confirmLabel="Reset code"
+        cancelLabel="Keep editing"
+        confirmColor="danger"
       />
       <StudioPageHeader
         eyebrow={['Problem', problem.difficulty && DIFFICULTY_LABEL[problem.difficulty]].filter(Boolean).join(' · ')}
@@ -413,10 +469,31 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         <div className="min-w-0 space-y-6">
           <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-border-token px-4 py-2">
-              <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
-                {LANGUAGE_LABEL[problem.language]}
-              </span>
+              <div className="flex min-w-0 items-baseline gap-3">
+                <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
+                  {LANGUAGE_LABEL[problem.language]}
+                </span>
+                {DRAFT_LABEL[draft.status] && (
+                  <span
+                    data-testid="draft-status"
+                    title={draft.status === 'unsaved' ? DRAFT_UNSAVED_TITLE : undefined}
+                    className="truncate font-sans text-xs text-fg-mute"
+                  >
+                    {DRAFT_LABEL[draft.status]}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmReset(true)}
+                  disabled={busy || !modified}
+                  className="min-h-9"
+                >
+                  <RotateCcw aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                  Reset
+                </Button>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -445,7 +522,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             <CodeEditor
               key={editorDoc.revision}
               initialValue={editorDoc.code}
-              onChange={(value) => (code.current = value)}
+              onChange={(value) => {
+                code.current = value;
+                setModified(value !== problem.starterCode);
+                draft.edit(value);
+              }}
             />
           </section>
 

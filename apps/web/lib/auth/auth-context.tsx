@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiErrorResponse, apiFetch, getAccessToken, setAccessToken } from '../api/client';
+import { browserDraftStorage, clearMemberDrafts } from '../problems/draft-storage';
 
 type User = {
   id: string;
@@ -41,11 +42,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     retry: false,
   });
 
-  const logout = async () => {
+  const endSession = async () => {
     await apiFetch('/auth/logout', { method: 'POST' }).catch(() => undefined);
     setAccessToken(null);
     queryClient.clear();
     if (typeof window !== 'undefined') window.location.href = '/login';
+  };
+
+  // Signing out removes the member's code drafts from this browser. A session
+  // that ends on its own keeps them for the next sign-in.
+  const logout = async () => {
+    if (data) clearMemberDrafts(browserDraftStorage(), data.id);
+    await endSession();
   };
 
   // Auto-logout when /me declares the session invalid:
@@ -61,9 +69,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!(error instanceof ApiErrorResponse)) return;
     if (error.status === 401 || error.status === 404) {
       autoLogoutFiredRef.current = true;
-      void logout();
+      void endSession();
     }
-    // logout is stable across renders (closes over queryClient which is stable),
+    // endSession is stable across renders (closes over queryClient which is stable),
     // so we intentionally omit it from deps to avoid re-firing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [error]);
