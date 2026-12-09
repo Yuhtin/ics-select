@@ -28,6 +28,8 @@ export type ProblemDto = {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
   sourceUrl: string | null;
   examples: { args: JsonValue[]; expected: JsonValue }[];
+  /** Seconds the signed-in member has spent active on the problem. */
+  activeSeconds?: number;
 };
 
 export function useProblem(slug: string) {
@@ -148,4 +150,17 @@ export function useProblemProgress(slug: string, enabled = true) {
 /** The official solution. For a member who has not solved the problem, the API records this view. */
 export function fetchProblemSolution(slug: string) {
   return apiFetch<ProblemSolutionDto>(`${path(slug)}/solution`, { method: 'POST' });
+}
+
+/**
+ * A pulse of the member's active time on the problem. `final` marks the one
+ * sent as the page is left: the browser completes that request after the page
+ * is gone.
+ */
+export function sendProblemActivity(slug: string, seconds: number, final = false) {
+  return apiFetch<void>(`${path(slug)}/activity`, {
+    method: 'POST',
+    body: JSON.stringify({ seconds }),
+    keepalive: final,
+  });
 }
