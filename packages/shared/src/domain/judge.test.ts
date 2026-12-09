@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { judge, outputsMatch, type CaseExecution } from './judge';
+import { judge, judgeCase, outputsMatch, type CaseExecution } from './judge';
 
 const ok = (actual: unknown, o: Partial<CaseExecution> = {}): CaseExecution => ({
   actual: actual as CaseExecution['actual'], stdout: '', error: null, timedOut: false, elapsedMs: 1, ...o,
@@ -35,6 +35,18 @@ describe('outputsMatch (EXACT)', () => {
     ['abc', 'abd'],
   ])('%j does not match %j', (expected, actual) => {
     expect(outputsMatch(expected, actual, 'EXACT')).toBe(false);
+  });
+});
+
+describe('judgeCase', () => {
+  it.each([
+    ['PASSED', ok([0, 1])],
+    ['WRONG_ANSWER', ok([1, 0])],
+    ['RUNTIME_ERROR', failed('ValueError: x')],
+    ['TIME_LIMIT_EXCEEDED', timedOut()],
+    ['RUNTIME_ERROR', undefined],
+  ] as const)('is %s', (status, execution) => {
+    expect(judgeCase([0, 1], execution, 'EXACT')).toBe(status);
   });
 });
 

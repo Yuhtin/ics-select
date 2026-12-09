@@ -52,17 +52,24 @@ export interface RunRequest {
   problem: ProblemSignature;
   /** One entry per case: the positional arguments, in declared param order. */
   cases: ReadonlyArray<{ args: JsonValue[] }>;
+  /**
+   * Called after each case. Returning true ends the run: the remaining cases
+   * are not executed. Callers pass a predicate built on `judgeCase`.
+   */
+  stopWhen?: (execution: CaseExecution, index: number) => boolean;
 }
 
 /**
  * Executes code against cases, in order. Returns one CaseExecution per case
- * it ran; it may stop early after a case that errored or timed out, in which
- * case the result is shorter than `cases`.
+ * it ran. It stops after a case that errored, timed out or satisfied
+ * `stopWhen`, in which case the result is shorter than `cases`.
  */
 export interface CodeRunner {
   run(request: RunRequest): Promise<CaseExecution[]>;
   /** Optional warm-up so the first run starts faster. */
   prepare?(): void;
+  /** Releases whatever the runner holds. The next run starts from scratch. */
+  dispose?(): void;
 }
 
 export type CaseStatus = 'PASSED' | Exclude<Verdict, 'ACCEPTED'> | 'NOT_RUN';
@@ -110,6 +117,18 @@ export function outputsMatch(expected: unknown, actual: unknown, mode: Compariso
   }
 }
 
+/** Status of one executed case. A missing execution is a RUNTIME_ERROR. */
+export function judgeCase(
+  expected: unknown,
+  execution: CaseExecution | undefined,
+  mode: ComparisonMode,
+): Exclude<CaseStatus, 'NOT_RUN'> {
+  if (!execution) return 'RUNTIME_ERROR';
+  if (execution.timedOut) return 'TIME_LIMIT_EXCEEDED';
+  if (execution.error !== null) return 'RUNTIME_ERROR';
+  return outputsMatch(expected, execution.actual, mode) ? 'PASSED' : 'WRONG_ANSWER';
+}
+
 const NOT_RUN = (index: number): CaseJudgement => ({
   index, status: 'NOT_RUN', actual: null, stdout: '', error: null, elapsedMs: 0,
 });
@@ -134,11 +153,7 @@ export function judge(
       return;
     }
     const ex = executions[index];
-    let status: CaseStatus;
-    if (!ex) status = 'RUNTIME_ERROR';
-    else if (ex.timedOut) status = 'TIME_LIMIT_EXCEEDED';
-    else if (ex.error !== null) status = 'RUNTIME_ERROR';
-    else status = outputsMatch(c.expected, ex.actual, mode) ? 'PASSED' : 'WRONG_ANSWER';
+    const status = judgeCase(c.expected, ex, mode);
 
     if (status !== 'PASSED') {
       failedIndex = index;
