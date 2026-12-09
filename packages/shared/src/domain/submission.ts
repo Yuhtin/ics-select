@@ -11,13 +11,31 @@ import {
   type JsonValue,
   type Judgement,
   type ProblemLanguage,
-  type Verdict,
 } from './judge.js';
 
 export const SUBMISSION_CODE_MAX_LENGTH = 50_000;
 export const SUBMISSION_ERROR_MAX_LENGTH = 4_000;
 /** Limits for the stored output of the failing case. */
 export const SUBMISSION_ACTUAL_BOUNDS: JsonBounds = { maxDepth: 32, maxSize: 10_000 };
+
+// Every verdict a stored submission can have. It covers the judge's verdicts
+// and is declared on its own because it mirrors the database enum.
+export const SUBMISSION_VERDICTS = [
+  'ACCEPTED',
+  'WRONG_ANSWER',
+  'TIME_LIMIT_EXCEEDED',
+  'RUNTIME_ERROR',
+  'CONSTRAINT_VIOLATED',
+] as const;
+export type SubmissionVerdict = (typeof SUBMISSION_VERDICTS)[number];
+
+// Fails to compile if the judge gains a verdict that cannot be stored.
+const JUDGE_VERDICTS: readonly SubmissionVerdict[] = VERDICTS;
+void JUDGE_VERDICTS;
+
+/** Verdicts whose failing case carries a message instead of an output. */
+const hasMessage = (verdict: string): boolean =>
+  verdict !== 'ACCEPTED' && verdict !== 'WRONG_ANSWER' && verdict !== 'TIME_LIMIT_EXCEEDED';
 
 export const EVALUATION_ORIGINS = ['BROWSER'] as const;
 export type EvaluationOrigin = (typeof EVALUATION_ORIGINS)[number];
@@ -44,7 +62,7 @@ export const SubmissionInputSchema = z
   .object({
     language: z.enum(PROBLEM_LANGUAGES),
     code: z.string().min(1).max(SUBMISSION_CODE_MAX_LENGTH),
-    verdict: z.enum(VERDICTS),
+    verdict: z.enum(SUBMISSION_VERDICTS),
     passed: z.number().int().min(0),
     total: z.number().int().min(1),
     failedCase: FailedCaseInputSchema.nullable(),
@@ -73,10 +91,10 @@ export const SubmissionInputSchema = z
     }
     if (f.index !== s.passed) issue('failedCase.index', 'the failing case is the one right after the passed ones');
     if (f.actualOmitted && f.actual !== null) issue('failedCase.actual', 'an omitted output is null');
-    if (s.verdict === 'RUNTIME_ERROR') {
-      if (f.error === null) issue('failedCase.error', 'a runtime error carries its message');
+    if (hasMessage(s.verdict)) {
+      if (f.error === null) issue('failedCase.error', 'this verdict carries a message');
     } else if (f.error !== null) {
-      issue('failedCase.error', 'only a runtime error carries a message');
+      issue('failedCase.error', 'this verdict carries no message');
     }
     if (s.verdict !== 'WRONG_ANSWER' && (f.actual !== null || f.actualOmitted)) {
       issue('failedCase.actual', 'only a wrong answer carries an output');
@@ -98,7 +116,7 @@ export interface SubmissionFailedCase {
 export interface SubmissionSummary {
   id: string;
   language: ProblemLanguage;
-  verdict: Verdict;
+  verdict: SubmissionVerdict;
   passed: number;
   total: number;
   elapsedMs: number;
@@ -127,10 +145,9 @@ export function buildSubmissionInput(code: string, language: ProblemLanguage, ju
       index: failed.index,
       actual: keepsActual ? failed.actual : null,
       actualOmitted: isWrongAnswer && !keepsActual,
-      error:
-        judgement.verdict === 'RUNTIME_ERROR'
-          ? (failed.error ?? 'Unknown error').slice(0, SUBMISSION_ERROR_MAX_LENGTH)
-          : null,
+      error: hasMessage(judgement.verdict)
+        ? (failed.error ?? 'Unknown error').slice(0, SUBMISSION_ERROR_MAX_LENGTH)
+        : null,
     },
   };
 }

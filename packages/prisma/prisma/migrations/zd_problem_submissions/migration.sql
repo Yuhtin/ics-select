@@ -1,7 +1,7 @@
 -- Additive only: one new table + two enums, no existing table touched.
 
 -- CreateEnum
-CREATE TYPE "ProblemVerdict" AS ENUM ('ACCEPTED', 'WRONG_ANSWER', 'TIME_LIMIT_EXCEEDED', 'RUNTIME_ERROR');
+CREATE TYPE "ProblemVerdict" AS ENUM ('ACCEPTED', 'WRONG_ANSWER', 'TIME_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'CONSTRAINT_VIOLATED');
 
 -- CreateEnum
 CREATE TYPE "ProblemEvaluationOrigin" AS ENUM ('BROWSER');

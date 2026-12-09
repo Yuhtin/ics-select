@@ -27,6 +27,10 @@ const timeLimit = {
   ...wrong, verdict: 'TIME_LIMIT_EXCEEDED', elapsedMs: 10_003,
   failedCase: { index: 1, actual: null, actualOmitted: false, error: null },
 };
+const constraint = {
+  ...wrong, verdict: 'CONSTRAINT_VIOLATED',
+  failedCase: { index: 1, actual: null, actualOmitted: false, error: 'used a forbidden call' },
+};
 const valid = (input: unknown) => SubmissionInputSchema.safeParse(input).success;
 
 describe('buildSubmissionInput', () => {
@@ -95,6 +99,7 @@ describe('SubmissionInputSchema', () => {
     ['wrong answer', wrong],
     ['runtime error', runtime],
     ['time limit', timeLimit],
+    ['constraint violated', constraint],
     ['wrong answer with the output left out', { ...wrong, failedCase: { index: 1, actual: null, actualOmitted: true, error: null } }],
     ['wrong answer whose output is null', { ...wrong, failedCase: { index: 1, actual: null, actualOmitted: false, error: null } }],
   ])('accepts %s', (_label, input) => {
@@ -116,6 +121,8 @@ describe('SubmissionInputSchema', () => {
     ['a failure without its failing case', { ...wrong, failedCase: null }],
     ['a failing case that is not the first unpassed one', { ...wrong, failedCase: { ...wrong.failedCase, index: 2 } }],
     ['a runtime error without a message', { ...runtime, failedCase: { ...runtime.failedCase, error: null } }],
+    ['a constraint violation without a message', { ...constraint, failedCase: { ...constraint.failedCase, error: null } }],
+    ['a constraint violation with an output', { ...constraint, failedCase: { ...constraint.failedCase, actual: [1] } }],
     ['a wrong answer with a message', { ...wrong, failedCase: { ...wrong.failedCase, error: 'x' } }],
     ['a time limit with an output', { ...timeLimit, failedCase: { ...timeLimit.failedCase, actual: [1] } }],
     ['an omitted output that is present', { ...wrong, failedCase: { ...wrong.failedCase, actualOmitted: true } }],

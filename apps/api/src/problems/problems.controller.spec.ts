@@ -12,6 +12,11 @@ const wrong = {
   failedCase: { index: 1, actual: [0, 1], actualOmitted: false, error: null },
 };
 
+const constraint = {
+  ...wrong, verdict: 'CONSTRAINT_VIOLATED',
+  failedCase: { index: 1, actual: null, actualOmitted: false, error: 'used a forbidden call' },
+};
+
 describe('ProblemsController', () => {
   const service = { getBySlug: jest.fn() };
   const submissions = { getBattery: jest.fn(), create: jest.fn(), list: jest.fn(), get: jest.fn() };
@@ -35,7 +40,7 @@ describe('ProblemsController', () => {
     expect(submissions.getBattery).toHaveBeenCalledWith('two-sum');
   });
 
-  it.each([accepted, wrong])('passes a valid submission through', (body) => {
+  it.each([accepted, wrong, constraint])('passes a valid submission through', (body) => {
     ctrl.submit(member, 'two-sum', body);
     expect(submissions.create).toHaveBeenCalledWith(member, 'two-sum', body);
   });

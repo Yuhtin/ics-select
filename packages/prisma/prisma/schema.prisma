@@ -662,6 +662,7 @@ enum ProblemVerdict {
   WRONG_ANSWER
   TIME_LIMIT_EXCEEDED
   RUNTIME_ERROR
+  CONSTRAINT_VIOLATED
 }
 
 // Where a submission was evaluated.
