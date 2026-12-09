@@ -2,9 +2,11 @@
 
 import Link from 'next/link';
 import { clsx } from 'clsx';
+import { CodeXml } from 'lucide-react';
 import type { HomeResponse, HomeItem } from '../../lib/queries/me-home';
 import { formatTimeLocal, formatRelative, formatDateLocal } from '../../lib/format/time';
 import { platformLabel, detectPlatform } from '../../lib/format/platform';
+import { problemHrefFromItem } from '../../lib/problems/plan-link';
 
 interface HeroSceneProps {
   hero: HomeResponse['hero'];
@@ -40,6 +42,14 @@ function ItemHero({
   ctaLabel: string;
 }) {
   const platform = detectPlatform(item.url, item.format);
+  const cta = (
+    <Link
+      href={ctaHref}
+      className="inline-flex min-h-11 items-center justify-center rounded-input bg-primary px-5 font-sans text-sm font-semibold text-primary-fg transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+    >
+      {ctaLabel}
+    </Link>
+  );
   return (
     <article
       data-testid="current-focus"
@@ -57,12 +67,21 @@ function ItemHero({
           {item.topic && <span>{item.topic.label}</span>}
         </p>
       </div>
-      <Link
-        href={ctaHref}
-        className="inline-flex min-h-11 items-center justify-center rounded-input bg-primary px-5 font-sans text-sm font-semibold text-primary-fg transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
-      >
-        {ctaLabel}
-      </Link>
+      {item.problem ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          {cta}
+          {/* A neutral outline: the hero's one accent stays on its action. */}
+          <Link
+            href={problemHrefFromItem(item.problem.slug, item.id)}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-input border border-border-token bg-surface px-5 font-sans text-sm font-semibold text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+          >
+            <CodeXml aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+            Solve here
+          </Link>
+        </div>
+      ) : (
+        cta
+      )}
     </article>
   );
 }
