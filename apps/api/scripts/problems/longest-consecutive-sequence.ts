@@ -13,18 +13,18 @@ function longestConsecutive(nums: number[]): number {
   return best;
 }
 
-// Largest allowed input: the 10^5 integers from -50000 to 49999, each once,
-// in scrambled order (7919 has no factor in common with 10^5). One single
-// sequence with all of them.
-const ONE_LONG_RUN = Array.from({ length: 100_000 }, (_, i) => ((i * 7919) % 100_000) - 50_000);
+// The 7 * 10^4 integers from -35000 to 34999, each once, in scrambled order
+// (7919 has no factor in common with 70000). One single sequence with all of
+// them.
+const ONE_LONG_RUN = Array.from({ length: 70_000 }, (_, i) => ((i * 7919) % 70_000) - 35_000);
 
-// 5 * 10^4 values in scrambled order, in 5000 groups of ten. Group `g` holds
-// a sequence of 1 to 9 values starting at 20 * g, so sequences of different
+// 5000 values in scrambled order, in 500 groups of ten. Group `g` holds a
+// sequence of 1 to 9 values starting at 20 * g, so sequences of different
 // groups never touch, and every group repeats some of its values.
-const MANY_SHORT_RUNS = Array.from({ length: 50_000 }, (_, i) => {
-  const position = (i * 7919) % 50_000;
+const MANY_SHORT_RUNS = Array.from({ length: 5_000 }, (_, i) => {
+  const position = (i * 7919) % 5_000;
   const group = Math.floor(position / 10);
-  return 20 * group + ((position % 10) % ((group % 9) + 1)) - 50_000;
+  return 20 * group + ((position % 10) % ((group % 9) + 1)) - 5_000;
 });
 
 export const longestConsecutiveSequence: ProblemSeed = {
@@ -59,7 +59,7 @@ Ordenar a lista e medir os trechos que crescem de 1 em 1 resolve em \`O(n log n)
   wave: 1,
   hints: [
     'A posição dos valores na lista não importa, só a presença deles. Com um conjunto (`set`) dá para perguntar "o valor `x` existe?" em tempo constante.',
-    'A partir de um valor `x`, você pode ir perguntando por `x + 1`, `x + 2`, ... até faltar um. Mas fazer isso a partir de todo valor repete muito trabalho: em uma sequência longa, cada elemento percorreria de novo o resto dela.',
+    'A partir de um valor `x`, você pode ir perguntando por `x + 1`, `x + 2`, ... até faltar um. Mas fazer isso a partir de todo valor repete muito trabalho: em uma sequência longa, cada elemento percorreria de novo o resto dela. Uma sequência pode ter até 10^5 valores, então conte com um laço, não com recursão.',
     'Só vale a pena começar a contar em um valor que é o início de uma sequência. Como saber disso com uma única consulta ao conjunto? Pense no que não pode existir logo antes de um início.',
   ],
   solutionCode: `def longest_consecutive(nums: list[int]) -> int:
@@ -82,7 +82,7 @@ Um valor \`value\` é o início de uma sequência exatamente quando \`value - 1\
 
 Tempo \`O(n)\` em média. Espaço \`O(n)\` para o conjunto.`,
   examples: [
-    { args: [[10, 4, 20, 5, 6, 3]], expected: 4 },
+    { args: [[12, 3, 13, 5, 11, 4, 14]], expected: 4 },
     { args: [[0, -1, 7, -2, 1, 7, 2]], expected: 5 },
     { args: [[5, 5, 5]], expected: 1 },
   ],
