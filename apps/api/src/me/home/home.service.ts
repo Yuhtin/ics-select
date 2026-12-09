@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { ItemOutcome } from '@ics-select/prisma';
 import { POSITIVE_OUTCOMES, isPositiveOutcome } from '@ics-select/shared';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
@@ -129,7 +129,7 @@ function computeStudyTimeSummary(rawItems: any[]): StudyTimeSummary {
   return { actualMinutes, estimatedMinutes, itemsWithTime, itemsTotal };
 }
 
-function toHomeItem(row: any, problems: Map<string, LinkedProblemDto>): HomeItem {
+function toHomeItem(row: any): HomeItem {
   const primaryTopic = (row.libraryItem.topics ?? []).find(
     (t: any) => t.isPrimary,
   );
@@ -151,12 +151,15 @@ function toHomeItem(row: any, problems: Map<string, LinkedProblemDto>): HomeItem
     scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
     scheduledMinutes: row.scheduledMinutes ?? null,
     carriedFromItemId: row.carriedFromItemId ?? null,
-    problem: problems.get(row.libraryItemId) ?? null,
+    // Filled in by the caller once the plan's problems are known.
+    problem: null,
   };
 }
 
 @Injectable()
 export class HomeService {
+  private readonly logger = new Logger(HomeService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getHome(userId: string, now: Date = new Date()): Promise<HomeResponse> {
@@ -201,13 +204,8 @@ export class HomeService {
       orderBy: [{ scheduledAt: 'asc' }, { order: 'asc' }],
     });
 
-    // One lookup for the whole plan, whatever its size.
-    const problems = await linkedProblemsFor(
-      this.prisma,
-      userId,
-      rawItems.map((r) => r.libraryItemId),
-    );
-    const items = rawItems.map((r) => toHomeItem(r, problems));
+    const libraryItemOf = new Map(rawItems.map((r) => [r.id, r.libraryItemId]));
+    const items = rawItems.map(toHomeItem);
 
     const today: HomeItem[] = [];
     const late: HomeItem[] = [];
@@ -254,11 +252,16 @@ export class HomeService {
       }));
 
     const hero = this.pickHero(today, late, days, now);
-    const [streak, carryOverReflection, topicCoverage] = await Promise.all([
+    const [streak, carryOverReflection, topicCoverage, problems] = await Promise.all([
       this.computeStreak(userId, now),
       this.pickCarryOverReflection(userId, plan.id),
       this.computeTopicCoverage(userId, plan.cycleId),
+      this.linkedProblems(userId, [...libraryItemOf.values()]),
     ]);
+    // The lists and the hero hold these same item objects.
+    for (const item of items) {
+      item.problem = problems.get(libraryItemOf.get(item.id) ?? '') ?? null;
+    }
 
     const studyTime = computeStudyTimeSummary(rawItems);
 
@@ -273,6 +276,19 @@ export class HomeService {
       topicCoverage,
       studyTime,
     };
+  }
+
+  /**
+   * The problems linked to the plan's materials, in one lookup for the whole
+   * plan. Home is answered without them when the lookup fails.
+   */
+  private async linkedProblems(userId: string, libraryItemIds: string[]): Promise<Map<string, LinkedProblemDto>> {
+    try {
+      return await linkedProblemsFor(this.prisma, userId, libraryItemIds);
+    } catch (err) {
+      this.logger.warn(`linked problems lookup failed for user ${userId}: ${(err as Error).message}`);
+      return new Map();
+    }
   }
 
   private async pickCarryOverReflection(

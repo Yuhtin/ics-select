@@ -1,10 +1,12 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
 import { isPlanWeekCurrent } from '../../common/cycle/current-week.js';
-import { linkedProblemsFor } from '../../problems/linked-problems.js';
+import { linkedProblemsFor, type LinkedProblemDto } from '../../problems/linked-problems.js';
 
 @Injectable()
 export class ItemService {
+  private readonly logger = new Logger(ItemService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getItem(itemId: string, userId: string, now: Date = new Date()) {
@@ -40,7 +42,13 @@ export class ItemService {
     }
 
     // The problem solved on the platform for this material, with the caller's own progress on it.
-    const problem = (await linkedProblemsFor(this.prisma, userId, [row.libraryItem.id])).get(row.libraryItem.id) ?? null;
+    // The item is answered without it when the lookup fails.
+    let problem: LinkedProblemDto | null = null;
+    try {
+      problem = (await linkedProblemsFor(this.prisma, userId, [row.libraryItem.id])).get(row.libraryItem.id) ?? null;
+    } catch (err) {
+      this.logger.warn(`linked problem lookup failed for item ${row.id}: ${(err as Error).message}`);
+    }
 
     return {
       id: row.id,

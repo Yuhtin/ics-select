@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing';
-import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { ItemService } from './item.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -194,6 +194,24 @@ describe('ItemService', () => {
     expect(result.problem?.status).toBe('SOLVED');
     expect(result.outcome).toBe('PENDING');
     expect(result.completedAt).toBeNull();
+  });
+
+  it.each([
+    ['the problem lookup', (p: ReturnType<typeof makePrismaMock>) => p.problem.findMany.mockRejectedValue(new Error('lookup failed'))],
+    ['the submissions query', (p: ReturnType<typeof makePrismaMock>) => {
+      p.problem.findMany.mockResolvedValue([{ id: 'p1', slug: 'two-sum', libraryItemId: 'lib-1' }]);
+      p.$queryRaw.mockRejectedValue(new Error('query failed'));
+    }],
+  ])('still returns the item, with a null problem, when %s fails', async (_name, breakIt) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    prisma.weeklyPlanItem.findUnique.mockResolvedValue(currentItem());
+    breakIt(prisma);
+    const result = await service.getItem('i1', 'user-1', NOW);
+    expect(result.problem).toBeNull();
+    expect(result).toMatchObject({ id: 'i1', outcome: 'PENDING', libraryItem: { id: 'lib-1', title: 'Two Sum' } });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed'));
+    warn.mockRestore();
   });
 
   it('does not look up a problem for an item the caller cannot view', async () => {

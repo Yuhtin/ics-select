@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { HomeService } from './home.service.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
@@ -357,6 +358,27 @@ describe('HomeService', () => {
       ]);
       const result = await service.getHome('user-1', NOW);
       expect(result.today[0]).toMatchObject({ outcome: 'PENDING', problem: { status: 'SOLVED' } });
+    });
+
+    it.each([
+      ['the problem lookup', (p: ReturnType<typeof makePrismaMock>) => p.problem.findMany.mockRejectedValue(new Error('lookup failed'))],
+      ['the submissions query', (p: ReturnType<typeof makePrismaMock>) => {
+        p.problem.findMany.mockResolvedValue([{ id: 'p1', slug: 'two-sum', libraryItemId: 'lib-1' }]);
+        p.$queryRaw.mockRejectedValue(new Error('query failed'));
+      }],
+    ])('still answers, with null problems, when %s fails', async (_name, breakIt) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      prisma.weeklyPlan.findFirst.mockResolvedValue(PLAN);
+      prisma.__setTodayItems([planItem(1), planItem(2)]);
+      breakIt(prisma);
+      const result = await service.getHome('user-1', NOW);
+      expect(result.today.map((i) => i.id)).toEqual(['i1', 'i2']);
+      expect(result.today.map((i) => i.problem)).toEqual([null, null]);
+      expect(result.hero).toMatchObject({ state: 'up_next', item: { id: 'i1', problem: null } });
+      expect(result.streak).toBeDefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed'));
+      warn.mockRestore();
     });
 
     it('asks for no problem when there is no plan', async () => {
