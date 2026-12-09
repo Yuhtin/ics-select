@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { User } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../lib/auth/auth-context';
-import { isMemberNavActive, MEMBER_NAV_ITEMS, type MemberNavItem } from './member-nav';
+import { isMemberNavActive, MEMBER_NAV_ITEMS, MOBILE_NAV_LABEL_SIZE, type MemberNavItem } from './member-nav';
 
 const PROFILE_ITEM: MemberNavItem = {
   href: '/me/settings',
@@ -40,12 +40,13 @@ export function BottomTabBar() {
           const active = isMemberNavActive(pathname, item);
           const isProfile = href === '/me/settings';
           return (
-            <li key={href} className="flex-1">
+            <li key={href} className="min-w-0 flex-1">
               <Link
                 href={href}
                 aria-current={active ? 'page' : undefined}
                 className={clsx(
-                  'flex h-16 flex-col items-center justify-center gap-1 border-t-2 font-sans text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
+                  MOBILE_NAV_LABEL_SIZE,
+                  'flex h-16 min-w-0 flex-col items-center justify-center gap-1 border-t-2 font-sans font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
                   active ? 'border-primary bg-primary-soft text-primary dark:text-fg' : 'border-transparent text-fg-mute hover:bg-surface-hover hover:text-fg',
                 )}
               >
@@ -75,7 +76,7 @@ export function BottomTabBar() {
                     strokeWidth={active ? 2 : 1.5}
                   />
                 )}
-                <span>{label}</span>
+                <span className="max-w-full truncate px-0.5">{item.mobileLabel ?? label}</span>
               </Link>
             </li>
           );

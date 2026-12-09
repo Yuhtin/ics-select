@@ -34,6 +34,12 @@ export class ProblemsController {
     private readonly progress: ProblemProgressService,
   ) {}
 
+  /** Every problem, with the caller's own status on each. */
+  @Get()
+  list(@CurrentUser() user: JwtStrategyPayload) {
+    return this.service.list(user.sub);
+  }
+
   @Get(':slug')
   get(@Param('slug') slug: string) {
     return this.service.getBySlug(problemSlug(slug));

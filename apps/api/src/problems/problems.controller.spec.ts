@@ -21,11 +21,17 @@ const constraint = {
 };
 
 describe('ProblemsController', () => {
-  const service = { getBySlug: jest.fn() };
+  const service = { getBySlug: jest.fn(), list: jest.fn() };
   const submissions = { getBattery: jest.fn(), create: jest.fn(), list: jest.fn(), get: jest.fn() };
   const progress = { open: jest.fn(), openSolution: jest.fn() };
   const ctrl = new ProblemsController(service as any, submissions as any, progress as any);
   beforeEach(() => jest.clearAllMocks());
+
+  it('lists the problems with the status of the caller', async () => {
+    service.list.mockResolvedValue([{ slug: 'two-sum', status: 'SOLVED' }]);
+    await expect(ctrl.list(member)).resolves.toEqual([{ slug: 'two-sum', status: 'SOLVED' }]);
+    expect(service.list).toHaveBeenCalledWith('m1');
+  });
 
   it('returns the problem for the slug', async () => {
     service.getBySlug.mockResolvedValue({ slug: 'two-sum' });

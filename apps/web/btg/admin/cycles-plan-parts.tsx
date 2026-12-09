@@ -8,6 +8,7 @@ import type { PlanContextResponse } from '../../lib/queries/admin-plan-context';
 import type { SchedulingPlacement, WeeklyPlanItem } from '../../lib/queries/admin-plan-editor';
 import type { PreviewBusyBlock } from '../../lib/queries/admin-plan-preview';
 import { fuseFilter } from '../../lib/library/fuse-index';
+import { sortLibraryItems as sortItems } from '../../lib/library/sort';
 import { computeDayFreeMinutes } from '../../lib/scheduling/day-free';
 import { bucketBusyByLocalDay } from '../../lib/scheduling/busy-by-day';
 import { DIFFICULTY, Icon, OUTCOMES, minutesLabel, platformOf } from '../ui';
@@ -78,26 +79,6 @@ function markFor(id: string, carry: Set<string>, history: Map<string, History>):
   if (last === 'STUCK') return 'stuck';
   if (last === 'DOUBTS') return 'doubts';
   return 'fresh';
-}
-
-const DIFF_RANK: Record<string, number> = { EASY: 0, MEDIUM: 1, HARD: 2 };
-
-// Same order as the classic picker/library: topic order → per-topic manual order (the
-// filtered topic's row when a filter is on) → difficulty → title.
-function sortItems(items: AdminLibraryItem[], topicOrder: Record<string, number>, focused: string | null) {
-  const row = (i: AdminLibraryItem) =>
-    (focused && i.topics.find((t) => t.id === focused)) || i.topics.find((t) => t.isPrimary) || i.topics[0];
-  return [...items].sort((a, b) => {
-    const ra = row(a);
-    const rb = row(b);
-    const oa = ra ? topicOrder[ra.slug] ?? 999 : 999;
-    const ob = rb ? topicOrder[rb.slug] ?? 999 : 999;
-    if (oa !== ob) return oa - ob;
-    const ma = ra?.order ?? null;
-    const mb = rb?.order ?? null;
-    if (ma !== mb) return ma === null ? 1 : mb === null ? -1 : ma - mb;
-    return (DIFF_RANK[a.difficulty] ?? 9) - (DIFF_RANK[b.difficulty] ?? 9) || a.title.localeCompare(b.title);
-  });
 }
 
 const FORMATS = [['VIDEO', 'Vídeo'], ['ARTICLE', 'Artigo'], ['BOOK', 'Livro'], ['PROBLEM', 'Problema']];

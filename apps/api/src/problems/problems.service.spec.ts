@@ -98,3 +98,80 @@ describe('ProblemsService', () => {
     await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ difficulty: null, sourceUrl: null });
   });
 });
+
+describe('ProblemsService.list', () => {
+  let svc: ProblemsService;
+  let prisma: any;
+
+  const topicRow = (slug: string, topicOrder: number, isPrimary: boolean, order: number | null = null) => ({
+    isPrimary, order, topic: { id: `t-${slug}`, slug, label: slug.toUpperCase(), order: topicOrder },
+  });
+  const listed = (id: string, slug: string, title: string, libraryItem: any) => ({ id, slug, title, libraryItem });
+  const problems = [
+    listed('p1', 'group-anagrams', 'Group Anagrams', {
+      difficulty: 'MEDIUM',
+      topics: [topicRow('string', 4, false, 7), topicRow('hash-table', 2, true, 3), topicRow('array', 1, false)],
+    }),
+    listed('p2', 'two-sum', 'Two Sum', { difficulty: 'EASY', topics: [topicRow('array', 1, true, 1)] }),
+    listed('p3', 'unlinked', 'Unlinked', null),
+  ];
+
+  beforeEach(async () => {
+    prisma = {
+      problem: { findMany: jest.fn().mockResolvedValue(problems) },
+      problemSubmission: { groupBy: jest.fn().mockResolvedValue([]) },
+    };
+    const mod = await Test.createTestingModule({
+      providers: [ProblemsService, { provide: PrismaService, useValue: prisma }],
+    }).compile();
+    svc = mod.get(ProblemsService);
+  });
+
+  it('lists every problem with difficulty and topics of its library item, the primary topic first', async () => {
+    await expect(svc.list('m1')).resolves.toEqual([
+      {
+        slug: 'group-anagrams', title: 'Group Anagrams', difficulty: 'MEDIUM', status: 'NOT_STARTED',
+        topics: [
+          { id: 't-hash-table', slug: 'hash-table', label: 'HASH-TABLE', isPrimary: true, order: 3, topicOrder: 2 },
+          { id: 't-array', slug: 'array', label: 'ARRAY', isPrimary: false, order: null, topicOrder: 1 },
+          { id: 't-string', slug: 'string', label: 'STRING', isPrimary: false, order: 7, topicOrder: 4 },
+        ],
+      },
+      {
+        slug: 'two-sum', title: 'Two Sum', difficulty: 'EASY', status: 'NOT_STARTED',
+        topics: [{ id: 't-array', slug: 'array', label: 'ARRAY', isPrimary: true, order: 1, topicOrder: 1 }],
+      },
+      { slug: 'unlinked', title: 'Unlinked', difficulty: null, status: 'NOT_STARTED', topics: [] },
+    ]);
+    expect(prisma.problem.findMany.mock.calls[0][0].orderBy).toEqual({ title: 'asc' });
+  });
+
+  it('derives the status from the verdicts of the member: solved with any accepted, attempted otherwise', async () => {
+    prisma.problemSubmission.groupBy.mockResolvedValue([
+      { problemId: 'p1', verdict: 'WRONG_ANSWER' },
+      { problemId: 'p1', verdict: 'ACCEPTED' },
+      { problemId: 'p2', verdict: 'RUNTIME_ERROR' },
+      { problemId: 'p2', verdict: 'TIME_LIMIT_EXCEEDED' },
+    ]);
+    const list = await svc.list('m1');
+    expect(list.map((p) => [p.slug, p.status])).toEqual([
+      ['group-anagrams', 'SOLVED'], ['two-sum', 'ATTEMPTED'], ['unlinked', 'NOT_STARTED'],
+    ]);
+  });
+
+  it('reads the submissions of the caller only, in one grouped query', async () => {
+    await svc.list('m1');
+    expect(prisma.problem.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.problemSubmission.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.problemSubmission.groupBy).toHaveBeenCalledWith({ by: ['problemId', 'verdict'], where: { userId: 'm1' } });
+  });
+
+  it('selects only what a row of the list shows', async () => {
+    await svc.list('m1');
+    const { select } = prisma.problem.findMany.mock.calls[0][0];
+    expect(Object.keys(select).sort()).toEqual(['id', 'libraryItem', 'slug', 'title']);
+    expect(Object.keys(select.libraryItem.select).sort()).toEqual(['difficulty', 'topics']);
+    const [dto] = await svc.list('m1');
+    expect(Object.keys(dto!).sort()).toEqual(['difficulty', 'slug', 'status', 'title', 'topics']);
+  });
+});

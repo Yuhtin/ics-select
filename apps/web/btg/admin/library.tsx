@@ -9,6 +9,7 @@ import {
 } from '../../lib/queries/admin-library';
 import { useTopics } from '../../lib/queries/admin-topics';
 import { fuseFilter } from '../../lib/library/fuse-index';
+import { sortLibraryItems } from '../../lib/library/sort';
 import { PHASES, topicPhase, type PhaseKey } from '../../lib/topics/phase';
 import { groupTopicsByCategory, type TopicCategory } from '../../lib/format/topic-category';
 import { detectPlatform } from '../../lib/format/platform';
@@ -39,36 +40,6 @@ const CATEGORY_LABEL: Record<TopicCategory, string> = {
   Cases: 'Casos',
   Other: 'Outros',
 };
-
-const DIFFICULTY_RANK: Record<string, number> = { EASY: 0, MEDIUM: 1, HARD: 2 };
-
-// Same order as sortLibraryItems in app/(admin)/admin/library/page.tsx (keep in sync):
-// primary Topic.order → LibraryItemTopic.order of the focused (or primary) topic, NULLS LAST
-// → EASY/MEDIUM/HARD → title A-Z.
-function sortLibraryItems(items: AdminLibraryItem[], order: Record<string, number>, focusedTopicId: string | null) {
-  const topicRow = (item: AdminLibraryItem) =>
-    focusedTopicId
-      ? item.topics.find((t) => t.id === focusedTopicId) ?? item.topics.find((t) => t.isPrimary) ?? item.topics[0]
-      : item.topics.find((t) => t.isPrimary) ?? item.topics[0];
-  return [...items].sort((a, b) => {
-    const aRow = topicRow(a);
-    const bRow = topicRow(b);
-    const aOrder = aRow ? order[aRow.slug] ?? 999 : 999;
-    const bOrder = bRow ? order[bRow.slug] ?? 999 : 999;
-    if (aOrder !== bOrder) return aOrder - bOrder;
-    const aManual = aRow?.order ?? null;
-    const bManual = bRow?.order ?? null;
-    if (aManual !== bManual) {
-      if (aManual === null) return 1;
-      if (bManual === null) return -1;
-      return aManual - bManual;
-    }
-    const aDiff = DIFFICULTY_RANK[a.difficulty] ?? 9;
-    const bDiff = DIFFICULTY_RANK[b.difficulty] ?? 9;
-    if (aDiff !== bDiff) return aDiff - bDiff;
-    return a.title.localeCompare(b.title);
-  });
-}
 
 function groupByPhase(items: AdminLibraryItem[], order: Record<string, number>) {
   const byPhase = new Map<PhaseKey, AdminLibraryItem[]>();

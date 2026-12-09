@@ -37,12 +37,45 @@ export function useProblem(slug: string) {
   });
 }
 
+export type ProblemDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+/** Where the signed-in member stands on a problem. */
+export type ProblemStatus = 'SOLVED' | 'ATTEMPTED' | 'NOT_STARTED';
+
+export type ProblemTopicDto = {
+  id: string;
+  slug: string;
+  label: string;
+  isPrimary: boolean;
+  /** Position of the problem within this topic, or null when none is set. */
+  order: number | null;
+  /** Position of the topic in the study sequence. */
+  topicOrder: number;
+};
+
+export type ProblemListItemDto = {
+  slug: string;
+  title: string;
+  difficulty: ProblemDifficulty | null;
+  topics: ProblemTopicDto[];
+  status: ProblemStatus;
+};
+
+/** Every problem, with the signed-in member's status on each. */
+export function useProblems() {
+  return useQuery({
+    queryKey: problemKeys.list,
+    queryFn: () => apiFetch<ProblemListItemDto[]>('/problems'),
+    retry: false,
+  });
+}
+
 /** `hash` identifies these cases; a Submit sends it back with its result. */
 export type ProblemBatteryDto = { hash: string; cases: { args: JsonValue[]; expected: JsonValue }[] };
 
 const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
+  list: ['problem-list'] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
@@ -84,13 +117,14 @@ export type ProblemSolutionDto = { code: string; explanation: string; progress: 
 
 /**
  * Tells the API the member opened the problem and reads their progress on it.
- * The first open is stored once; later calls only read.
+ * The first open is stored once; later calls only read. Nothing is sent while
+ * `enabled` is false.
  */
-export function useProblemProgress(slug: string) {
+export function useProblemProgress(slug: string, enabled = true) {
   return useQuery({
     queryKey: problemKeys.progress(slug),
     queryFn: () => apiFetch<ProblemProgressDto>(`${path(slug)}/progress`, { method: 'POST' }),
-    enabled: !!slug,
+    enabled: !!slug && enabled,
     staleTime: Infinity,
     // One request per visit: an error answer, a 429 included, is not asked for again on its own.
     retry: false,
