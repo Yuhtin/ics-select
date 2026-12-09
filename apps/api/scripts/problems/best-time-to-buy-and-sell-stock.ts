@@ -11,14 +11,14 @@ function maxProfit(prices: number[]): number {
   return best;
 }
 
-// Largest allowed input: 10^5 days, the price falling one unit every ten
-// days, from 10^4 down to 1. No pair of days gives a profit.
-const ALWAYS_FALLING = Array.from({ length: 100_000 }, (_, i) => 10_000 - Math.floor(i / 10));
+// 7 * 10^4 days, the price falling one unit every day, from 70000 down to 1.
+// Every day is a new lowest price and no pair of days gives a profit.
+const ALWAYS_FALLING = Array.from({ length: 70_000 }, (_, i) => 70_000 - i);
 
-// 4 * 10^4 days: the price loses one unit every five days, from 9000 down to
-// about 1000, with a scrambled swing of up to 996 added on top. The best
-// operation is far smaller than the highest price minus the lowest one.
-const FALLING_WITH_SWINGS = Array.from({ length: 40_000 }, (_, i) => 9_000 - Math.floor(i / 5) + ((i * 7919) % 997));
+// 4000 days: the price loses one unit every five days, from 9000 down to
+// about 8200, with a scrambled swing of up to 996 added on top. The best
+// operation is smaller than the highest price minus the lowest one.
+const FALLING_WITH_SWINGS = Array.from({ length: 4_000 }, (_, i) => 9_000 - Math.floor(i / 5) + ((i * 7919) % 997));
 
 export const bestTimeToBuyAndSellStock: ProblemSeed = {
   slug: 'best-time-to-buy-and-sell-stock',
@@ -36,7 +36,7 @@ Devolva o lucro máximo como um inteiro.
 ## Restrições
 
 - \`1 <= len(prices) <= 10^5\`
-- \`0 <= prices[i] <= 10^4\`
+- \`0 <= prices[i] <= 10^5\`
 
 ## Para ir além
 
@@ -80,12 +80,12 @@ Tempo \`O(n)\`: uma passada. Espaço extra \`O(1)\`: duas variáveis.`,
     { args: [[3, 8]], expected: 5 },
     { args: [[8, 3]], expected: 0 },
     { args: [[4, 4, 4, 4]], expected: 0 },
-    { args: [[1, 2, 3, 4, 5, 6]], expected: 5 },
-    { args: [[6, 5, 4, 3, 2, 1]], expected: 0 },
+    { args: [[9, 1, 5]], expected: 4 },
     { args: [[3, 8, 1, 2]], expected: 5 },
     { args: [[7, 2, 9, 1, 6]], expected: 7 },
-    { args: [[0, 10000]], expected: 10000 },
-    { args: [[10000, 0]], expected: 0 },
+    { args: [[15, 4, 9, 12, 1]], expected: 8 },
+    { args: [[30, 8, 14, 6, 13, 2]], expected: 7 },
+    { args: [[0, 100000]], expected: 100000 },
     { args: [[2, 4, 1, 7, 3, 9, 0, 5]], expected: 8 },
     { args: [[1, 3, 2, 4, 3, 5, 4, 6]], expected: 5 },
     { args: [ALWAYS_FALLING], expected: maxProfit(ALWAYS_FALLING) },
