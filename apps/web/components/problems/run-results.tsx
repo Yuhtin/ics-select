@@ -1,0 +1,107 @@
+import { clsx } from 'clsx';
+import { AlertTriangle, CheckCircle2, Clock, XCircle, type LucideIcon } from 'lucide-react';
+import {
+  CASE_TIME_LIMIT_MS,
+  VERDICT_LABELS,
+  type CaseJudgement,
+  type CaseStatus,
+  type Judgement,
+  type Verdict,
+} from '@ics-select/shared';
+import type { ProblemDto } from '../../lib/queries/problems';
+import { formatArgs, formatValue } from '../../lib/problems/format';
+
+const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
+  ACCEPTED: { icon: CheckCircle2, text: 'text-success', border: 'border-success' },
+  WRONG_ANSWER: { icon: XCircle, text: 'text-danger', border: 'border-danger' },
+  RUNTIME_ERROR: { icon: AlertTriangle, text: 'text-danger', border: 'border-danger' },
+  TIME_LIMIT_EXCEEDED: { icon: Clock, text: 'text-warn', border: 'border-warn' },
+};
+
+const STATUS_LABEL: Record<CaseStatus, string> = {
+  PASSED: 'Passed',
+  NOT_RUN: 'Not run',
+  WRONG_ANSWER: VERDICT_LABELS.WRONG_ANSWER,
+  RUNTIME_ERROR: VERDICT_LABELS.RUNTIME_ERROR,
+  TIME_LIMIT_EXCEEDED: VERDICT_LABELS.TIME_LIMIT_EXCEEDED,
+};
+
+function Field({ label, children }: { label: string; children: string }) {
+  return (
+    <div className="grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-3">
+      <dt className="font-sans text-xs text-fg-mute">{label}</dt>
+      <dd className="overflow-x-auto whitespace-pre font-mono text-[13px] text-fg">{children}</dd>
+    </div>
+  );
+}
+
+function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgement }) {
+  const example = problem.examples[result.index];
+  const { status } = result;
+  const failed = status !== 'PASSED' && status !== 'NOT_RUN';
+  return (
+    <li
+      data-testid="case-result"
+      data-status={status}
+      className={clsx(
+        'rounded-card border border-border-token bg-surface p-4',
+        failed && ['border-l-[3px]', VERDICT_STYLE[status].border],
+        status === 'NOT_RUN' && 'opacity-60',
+      )}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Case {result.index + 1}</h3>
+        <span
+          className={clsx(
+            'inline-flex items-center gap-1.5 font-sans text-xs font-semibold',
+            status === 'PASSED' && 'text-success',
+            status === 'NOT_RUN' && 'text-fg-mute',
+            failed && VERDICT_STYLE[status].text,
+          )}
+        >
+          {status === 'PASSED' && <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />}
+          {STATUS_LABEL[status]}
+        </span>
+      </div>
+      <dl className="mt-3 space-y-2">
+        <Field label="Input">{formatArgs(problem.params, example.args)}</Field>
+        <Field label="Expected">{formatValue(example.expected)}</Field>
+        {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{formatValue(result.actual)}</Field>}
+      </dl>
+      {status === 'RUNTIME_ERROR' && result.error && (
+        <pre
+          data-testid="case-error"
+          className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
+        >
+          {result.error}
+        </pre>
+      )}
+      {status === 'TIME_LIMIT_EXCEEDED' && (
+        <p className="mt-3 font-sans text-sm text-fg-soft">
+          Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
+        </p>
+      )}
+    </li>
+  );
+}
+
+export function RunResults({ problem, judgement }: { problem: ProblemDto; judgement: Judgement }) {
+  const style = VERDICT_STYLE[judgement.verdict];
+  const Icon = style.icon;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p data-testid="verdict" className={clsx('inline-flex items-center gap-2 font-sans text-lg font-semibold', style.text)}>
+          <Icon aria-hidden="true" className="h-5 w-5" strokeWidth={1.5} />
+          {VERDICT_LABELS[judgement.verdict]}
+        </p>
+        <p className="font-mono text-xs text-fg-mute">
+          {judgement.passed}/{judgement.total} cases passed
+        </p>
+      </div>
+      <ul className="space-y-3">
+        {judgement.cases.map((c) => <CaseRow key={c.index} problem={problem} result={c} />)}
+      </ul>
+    </div>
+  );
+}

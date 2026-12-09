@@ -1,0 +1,88 @@
+import type { JsonValue } from '@ics-select/shared';
+
+/** Page -> sandbox. */
+export type RunMessage = { type: 'run'; id: number; code: string; functionName: string; args: JsonValue[] };
+
+/** Sandbox -> page. */
+export type SandboxMessage =
+  | { type: 'ready' }
+  | { type: 'init-error'; message: string }
+  | { type: 'worker-error'; message: string }
+  | {
+      type: 'result';
+      id: number;
+      ok: boolean;
+      actual: JsonValue;
+      error: string | null;
+      stdout: string;
+      elapsedMs: number;
+      fatal: boolean;
+    };
+
+/** The channel between the runner and wherever the interpreter lives. */
+export interface RunnerTransport {
+  post(message: RunMessage): void;
+  /** Ends the interpreter and stops delivering messages. */
+  dispose(): void;
+}
+
+export type TransportFactory = (onMessage: (message: SandboxMessage) => void) => RunnerTransport;
+
+const SANDBOX_URL = '/workers/python-sandbox.html';
+
+export function isSandboxMessage(value: unknown): value is SandboxMessage {
+  if (typeof value !== 'object' || value === null) return false;
+  const m = value as Record<string, unknown>;
+  switch (m.type) {
+    case 'ready':
+      return true;
+    case 'init-error':
+    case 'worker-error':
+      return typeof m.message === 'string';
+    case 'result':
+      return (
+        Number.isInteger(m.id) &&
+        typeof m.ok === 'boolean' &&
+        (m.error === null || typeof m.error === 'string') &&
+        typeof m.stdout === 'string' &&
+        typeof m.elapsedMs === 'number' &&
+        typeof m.fatal === 'boolean'
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * Hosts the Python worker in a hidden `<iframe sandbox="allow-scripts">`. The
+ * frame has its own opaque origin, so the only link between it and the page
+ * is postMessage. Removing the frame ends the worker inside it.
+ */
+export const createSandboxTransport: TransportFactory = (onMessage) => {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.title = 'Python runner';
+  frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+  frame.src = SANDBOX_URL;
+
+  const listener = (event: MessageEvent) => {
+    // A sandboxed frame reports the origin "null"; the source check ties the
+    // message to this frame.
+    if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+    if (isSandboxMessage(event.data)) onMessage(event.data);
+  };
+  window.addEventListener('message', listener);
+  document.body.appendChild(frame);
+
+  return {
+    // An opaque origin cannot be named as a target, hence '*'. The frame
+    // checks that the sender is the app before acting on a message.
+    post: (message) => frame.contentWindow?.postMessage(message, '*'),
+    dispose: () => {
+      window.removeEventListener('message', listener);
+      frame.remove();
+    },
+  };
+};

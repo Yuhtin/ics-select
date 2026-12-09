@@ -1,0 +1,64 @@
+import { findUnsafeInteger, validateProblemSeed, type ProblemSeed } from './problem-seed';
+
+const seed = (o: Partial<ProblemSeed> = {}): ProblemSeed => ({
+  slug: 'sum', title: 'Sum', libraryItem: null, statement: 'x', functionName: 'add',
+  params: [{ name: 'a', type: 'int' }, { name: 'b', type: 'int' }], returnType: 'int',
+  starterCode: 'def add(a, b):\n    pass\n', comparison: 'EXACT', harness: 'FUNCTION', wave: 1, hints: [],
+  solutionCode: 'def add(a, b):\n    return a + b\n', solutionExplanation: 'x',
+  examples: [{ args: [1, 2], expected: 3 }], battery: [{ args: [2, 2], expected: 4 }],
+  ...o,
+});
+
+describe('findUnsafeInteger', () => {
+  it.each([
+    [1, null],
+    [Number.MAX_SAFE_INTEGER, null],
+    [Number.MIN_SAFE_INTEGER, null],
+    [1.5, null],
+    ['9007199254740993', null],
+    [[1, [2, { a: [3] }]], null],
+    [2 ** 53, '(root)'],
+    [-(2 ** 53), '(root)'],
+    [[1, [2, 2 ** 60]], '[1][1]'],
+    [{ a: [0, { b: 1e20 }] }, '.a[1].b'],
+  ])('%j -> %j', (value, path) => {
+    expect(findUnsafeInteger(value)).toBe(path);
+  });
+});
+
+describe('validateProblemSeed', () => {
+  it('accepts a well-formed problem', () => {
+    expect(() => validateProblemSeed(seed())).not.toThrow();
+  });
+
+  it('requires an example case', () => {
+    expect(() => validateProblemSeed(seed({ examples: [] }))).toThrow('[sum] needs at least one example case');
+  });
+
+  it('requires starter and solution to define the declared function', () => {
+    expect(() => validateProblemSeed(seed({ starterCode: 'def other():\n    pass\n' }))).toThrow(/starter code/);
+    expect(() => validateProblemSeed(seed({ solutionCode: 'def other():\n    pass\n' }))).toThrow(/solution/);
+  });
+
+  it('requires one arg per declared param', () => {
+    expect(() => validateProblemSeed(seed({ battery: [{ args: [1], expected: 1 }] }))).toThrow(
+      '[sum] battery case 0 has 1 args, expected 2',
+    );
+  });
+
+  it('rejects an unsafe integer in args, at any depth', () => {
+    const p = seed({ params: [{ name: 'xs', type: 'list[list[int]]' }], examples: [{ args: [[[1], [2, 2 ** 53]]], expected: 0 }], battery: [] });
+    expect(() => validateProblemSeed(p)).toThrow(
+      '[sum] example 0: args[0][1][1] is an integer outside the safe range (±9007199254740991) and cannot be stored exactly',
+    );
+  });
+
+  it('rejects an unsafe integer in expected', () => {
+    expect(() => validateProblemSeed(seed({ battery: [{ args: [1, 2], expected: 2 ** 53 }] }))).toThrow(
+      '[sum] battery case 0: expected is an integer outside the safe range',
+    );
+    expect(() => validateProblemSeed(seed({ battery: [{ args: [1, 2], expected: { total: [-(2 ** 55)] } }] }))).toThrow(
+      'battery case 0: expected.total[0] is an integer outside the safe range',
+    );
+  });
+});
