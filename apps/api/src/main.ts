@@ -5,6 +5,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module.js';
 import { loadEnv } from './config/env.js';
+import { corsOptions } from './common/cors/cors-options.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { requestTiming } from './common/middleware/request-timing.middleware.js';
 
@@ -22,11 +23,7 @@ async function bootstrap() {
   app.use(cookieParser());
   app.use(requestTiming);
 
-  app.enableCors({
-    origin: env.CORS_ALLOWED_ORIGINS,
-    credentials: true,
-    allowedHeaders: ['Authorization', 'Content-Type'],
-  });
+  app.enableCors(corsOptions(env.CORS_ALLOWED_ORIGINS));
 
   await app.listen(env.PORT);
   new Logger('Bootstrap').log(`API listening on port ${env.PORT}`);
