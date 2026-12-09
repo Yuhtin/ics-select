@@ -63,6 +63,8 @@ export type LinkedProblem = {
 };
 
 export type ProblemListItemDto = {
+  /** Absent in answers of an API that lists only problems of the platform. */
+  available?: true;
   slug: string;
   title: string;
   difficulty: ProblemDifficulty | null;
@@ -70,11 +72,26 @@ export type ProblemListItemDto = {
   status: ProblemStatus;
 };
 
-/** Every problem, with the signed-in member's status on each. */
+/** A LeetCode problem of the library that has no editor on the platform yet. */
+export type ComingSoonProblemDto = {
+  available: false;
+  title: string;
+  /** The problem page on LeetCode. */
+  url: string;
+  difficulty: ProblemDifficulty | null;
+  topics: ProblemTopicDto[];
+};
+
+export type ProblemListEntryDto = ProblemListItemDto | ComingSoonProblemDto;
+
+/** True for a problem that can be solved on the platform. */
+export const isAvailableProblem = (p: ProblemListEntryDto): p is ProblemListItemDto => p.available !== false;
+
+/** Every problem, with the signed-in member's status on each, and the ones still to come. */
 export function useProblems() {
   return useQuery({
     queryKey: problemKeys.list,
-    queryFn: () => apiFetch<ProblemListItemDto[]>('/problems'),
+    queryFn: () => apiFetch<ProblemListEntryDto[]>('/problems'),
     retry: false,
   });
 }

@@ -23,13 +23,9 @@ export function sortLibraryItems<T extends OrderableItem>(
   topicOrder: Record<string, number>,
   focusedTopicId: string | null = null,
 ): T[] {
-  const topicRow = (item: T) =>
-    (focusedTopicId ? item.topics.find((t) => t.id === focusedTopicId) : undefined) ??
-    item.topics.find((t) => t.isPrimary) ??
-    item.topics[0];
   return [...items].sort((a, b) => {
-    const aRow = topicRow(a);
-    const bRow = topicRow(b);
+    const aRow = orderingTopicOf(a, focusedTopicId);
+    const bRow = orderingTopicOf(b, focusedTopicId);
     const aOrder = aRow ? topicOrder[aRow.slug] ?? 999 : 999;
     const bOrder = bRow ? topicOrder[bRow.slug] ?? 999 : 999;
     if (aOrder !== bOrder) return aOrder - bOrder;
@@ -45,4 +41,16 @@ export function sortLibraryItems<T extends OrderableItem>(
     if (aDiff !== bDiff) return aDiff - bDiff;
     return a.title.localeCompare(b.title);
   });
+}
+
+/**
+ * The topic row the learning order places an item under: the focused topic
+ * when the item covers it, else its primary topic, else its first one.
+ */
+export function orderingTopicOf<T extends OrderableItem>(item: T, focusedTopicId: string | null = null): T['topics'][number] | undefined {
+  return (
+    (focusedTopicId ? item.topics.find((t) => t.id === focusedTopicId) : undefined) ??
+    item.topics.find((t) => t.isPrimary) ??
+    item.topics[0]
+  );
 }

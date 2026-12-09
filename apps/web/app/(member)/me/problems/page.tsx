@@ -4,11 +4,18 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { clsx } from 'clsx';
-import { CircleCheck, Circle, CircleDot, type LucideIcon } from 'lucide-react';
-import { useProblems, type ProblemListItemDto, type ProblemStatus } from '../../../../lib/queries/problems';
+import { CircleCheck, Circle, CircleDot, ExternalLink, type LucideIcon } from 'lucide-react';
+import {
+  isAvailableProblem,
+  useProblems,
+  type ComingSoonProblemDto,
+  type ProblemListItemDto,
+  type ProblemStatus,
+} from '../../../../lib/queries/problems';
 import {
   DIFFICULTIES,
   STATUSES,
+  inScope,
   knownFilters,
   readProblemFilters,
   topicsOf,
@@ -110,6 +117,44 @@ function ProblemRow({ problem }: { problem: ProblemListItemDto }) {
   );
 }
 
+/** A problem that is not on the platform yet: no status and no page of its own, only the way out to LeetCode. */
+function ComingSoonRow({ problem }: { problem: ComingSoonProblemDto }) {
+  return (
+    <li
+      data-testid="coming-soon-row"
+      className="flex min-h-16 items-center gap-4 border-b border-border-token px-2 py-3"
+    >
+      {/* Keeps the title in line with the rows that have a status icon. */}
+      <span aria-hidden="true" className="h-5 w-5 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span data-testid="problem-title" className="block font-sans text-[15px] text-fg-mute">
+          {problem.title}
+        </span>
+        <span className="mt-1 block font-sans text-xs text-fg-mute">
+          {['Coming soon', ...problem.topics.map((t) => t.label)].join(' · ')}
+        </span>
+      </span>
+      {problem.difficulty && (
+        <span className="shrink-0 font-mono text-[11px] uppercase tracking-label text-fg-mute">
+          {DIFFICULTY_LABEL[problem.difficulty]}
+        </span>
+      )}
+      <a
+        href={problem.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={clsx(
+          'inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-input font-sans text-xs text-fg-soft transition-colors duration-150 hover:text-fg sm:w-36 sm:justify-end',
+          FOCUS,
+        )}
+      >
+        <span className="sr-only sm:not-sr-only">Open on LeetCode</span>
+        <ExternalLink aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+      </a>
+    </li>
+  );
+}
+
 function ProblemList() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -132,20 +177,23 @@ function ProblemList() {
   const filters = knownFilters(readProblemFilters(searchParams), data);
   const setFilters = (next: Partial<ProblemFilters>) => {
     // Read from the address itself: two changes in a row both count.
-    const current = knownFilters(readProblemFilters(new URLSearchParams(window.location.search)), data);
-    const query = writeProblemFilters({ ...current, ...next });
+    const current = readProblemFilters(new URLSearchParams(window.location.search));
+    // A topic that the new set of rows does not cover is dropped with the change.
+    const query = writeProblemFilters(knownFilters({ ...current, ...next }, data));
     // The App Router keeps useSearchParams in step with the History API.
     window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname);
   };
-  const topics = topicsOf(data);
+  const topics = topicsOf(inScope(data, filters));
   const shown = visibleProblems(data, filters);
-  const solved = data.filter((p) => p.status === 'SOLVED').length;
+  // The summary counts only what can be solved here.
+  const available = data.filter(isAvailableProblem);
+  const solved = available.filter((p) => p.status === 'SOLVED').length;
   const filtered = filters.topic !== null || filters.difficulty !== null || filters.status !== null;
 
   return (
     <>
       <p className="font-sans text-sm text-fg-soft" data-testid="problems-summary">
-        {solved} of {data.length} solved
+        {solved} of {available.length} solved
       </p>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-8">
@@ -183,17 +231,27 @@ function ProblemList() {
           value={filters.status}
           onChange={(status) => setFilters({ status })}
         />
+        {/* The wrapper keeps the chip at its own width when the filters stack. */}
+        <div>
+          <Chip
+            on={filters.availableOnly}
+            onPress={() => setFilters({ availableOnly: !filters.availableOnly })}
+            label="Available here"
+          />
+        </div>
       </div>
 
       {shown.length > 0 ? (
         <ul aria-label="Problems" className="border-t border-border-token">
-          {shown.map((p) => (
-            <ProblemRow key={p.slug} problem={p} />
-          ))}
+          {shown.map((p) =>
+            isAvailableProblem(p) ? <ProblemRow key={p.slug} problem={p} /> : <ComingSoonRow key={p.url} problem={p} />,
+          )}
         </ul>
       ) : (
         <div className="border-y border-border-token py-8">
-          <p className="font-sans text-sm text-fg-mute">No problems match these filters.</p>
+          <p className="font-sans text-sm text-fg-mute">
+            {filtered || available.length > 0 ? 'No problems match these filters.' : 'No problems available here yet.'}
+          </p>
           {filtered && (
             <Button
               variant="ghost"

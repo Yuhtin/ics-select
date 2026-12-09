@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ProblemListItemDto, ProblemTopicDto } from '../queries/problems';
-import { knownFilters, readProblemFilters, topicsOf, visibleProblems, writeProblemFilters, type ProblemFilters } from './list';
+import type { ComingSoonProblemDto, ProblemListEntryDto, ProblemListItemDto, ProblemTopicDto } from '../queries/problems';
+import { inScope, knownFilters, readProblemFilters, topicsOf, visibleProblems, writeProblemFilters, type ProblemFilters } from './list';
 
 const topic = (slug: string, topicOrder: number, isPrimary: boolean, order: number | null = null): ProblemTopicDto => ({
   id: `t-${slug}`, slug, label: slug, isPrimary, order, topicOrder,
@@ -15,8 +15,9 @@ const problems = [
   problem('heapify', { difficulty: 'HARD', status: 'ATTEMPTED', topics: [topic('heap', 8, true, 4)] }),
   problem('two-sum', { status: 'SOLVED', topics: [topic('array', 0, true, 8), topic('hashmap', 1, false)] }),
 ];
-const ANY: ProblemFilters = { topic: null, difficulty: null, status: null };
-const slugs = (filters: Partial<ProblemFilters>) => visibleProblems(problems, { ...ANY, ...filters }).map((p) => p.slug);
+const ANY: ProblemFilters = { topic: null, difficulty: null, status: null, availableOnly: true };
+const slugs = (filters: Partial<ProblemFilters>) =>
+  visibleProblems(problems, { ...ANY, ...filters }).map((p) => (p.available === false ? p.title : p.slug));
 
 describe('visibleProblems', () => {
   it('lists every problem in learning order, problems without a topic last', () => {
@@ -51,7 +52,7 @@ describe('topicsOf', () => {
 
 describe('filters in the query string', () => {
   it('round-trips the filters', () => {
-    const filters: ProblemFilters = { topic: 'array', difficulty: 'HARD', status: 'ATTEMPTED' };
+    const filters: ProblemFilters = { topic: 'array', difficulty: 'HARD', status: 'ATTEMPTED', availableOnly: true };
     expect(writeProblemFilters(filters)).toBe('topic=array&difficulty=HARD&status=ATTEMPTED');
     expect(readProblemFilters(new URLSearchParams(writeProblemFilters(filters)))).toEqual(filters);
   });
@@ -60,7 +61,70 @@ describe('filters in the query string', () => {
     expect(writeProblemFilters(ANY)).toBe('');
   });
 
+  it('writes the availability filter only when it is off, and reads anything else as on', () => {
+    const all: ProblemFilters = { ...ANY, topic: 'tree', availableOnly: false };
+    expect(writeProblemFilters(all)).toBe('topic=tree&available=0');
+    expect(readProblemFilters(new URLSearchParams('topic=tree&available=0'))).toEqual(all);
+    expect(readProblemFilters(new URLSearchParams('available=1')).availableOnly).toBe(true);
+    expect(readProblemFilters(new URLSearchParams('available=')).availableOnly).toBe(true);
+    expect(readProblemFilters(new URLSearchParams('')).availableOnly).toBe(true);
+  });
+
   it('ignores a difficulty or status that does not exist', () => {
     expect(readProblemFilters(new URLSearchParams('difficulty=easy&status=DONE&topic='))).toEqual(ANY);
+  });
+});
+
+describe('problems that are not on the platform yet', () => {
+  const soon = (title: string, o: Partial<ComingSoonProblemDto>): ComingSoonProblemDto => ({
+    available: false, title, url: `https://leetcode.com/problems/${title}/`, difficulty: 'EASY', topics: [], ...o,
+  });
+  const mixed: ProblemListEntryDto[] = [
+    ...problems.map((p) => ({ ...p, available: true as const })),
+    soon('contains-duplicate', { topics: [topic('array', 0, true, 7), topic('hashmap', 1, false)] }),
+    soon('3sum', { difficulty: 'MEDIUM', topics: [topic('array', 0, true, 15)] }),
+    soon('last-stone', { topics: [topic('heap', 8, true, 2)] }),
+    soon('same-tree', { topics: [topic('tree', 6, true, 8)] }),
+  ];
+  const ALL: ProblemFilters = { ...ANY, availableOnly: false };
+  const names = (filters: Partial<ProblemFilters>) =>
+    visibleProblems(mixed, { ...ALL, ...filters }).map((p) => (p.available === false ? `soon:${p.title}` : p.slug));
+
+  it('are hidden while only the available ones are listed', () => {
+    expect(names({ availableOnly: true })).toEqual(['two-sum', 'top-k', 'heapify', 'unlinked']);
+    expect(inScope(mixed, ANY)).toHaveLength(4);
+    expect(inScope(mixed, ALL)).toHaveLength(8);
+  });
+
+  it('come after the available problems of the same topic, each part in learning order', () => {
+    expect(names({})).toEqual([
+      'two-sum', 'top-k', 'soon:contains-duplicate', 'soon:3sum',
+      'soon:same-tree',
+      'heapify', 'soon:last-stone',
+      'unlinked',
+    ]);
+  });
+
+  it('follow the topic and difficulty filters', () => {
+    expect(names({ topic: 'heap' })).toEqual(['top-k', 'heapify', 'soon:last-stone']);
+    expect(names({ topic: 'tree' })).toEqual(['soon:same-tree']);
+    expect(names({ difficulty: 'MEDIUM' })).toEqual(['top-k', 'soon:3sum']);
+    expect(names({ topic: 'hashmap', difficulty: 'EASY' })).toEqual(['two-sum', 'soon:contains-duplicate']);
+  });
+
+  it('never match a status filter', () => {
+    expect(names({ status: 'NOT_STARTED' })).toEqual(['top-k', 'unlinked']);
+    expect(names({ topic: 'tree', status: 'NOT_STARTED' })).toEqual([]);
+  });
+
+  it('offer their topics only while they are listed', () => {
+    expect(topicsOf(inScope(mixed, ALL)).map((t) => t.slug)).toEqual(['array', 'hashmap', 'tree', 'heap']);
+    expect(topicsOf(inScope(mixed, ANY)).map((t) => t.slug)).toEqual(['array', 'hashmap', 'heap']);
+    expect(knownFilters({ ...ALL, topic: 'tree' }, mixed).topic).toBe('tree');
+    expect(knownFilters({ ...ANY, topic: 'tree' }, mixed).topic).toBeNull();
+  });
+
+  it('a problem without the flag counts as available', () => {
+    expect(inScope(problems, ANY)).toHaveLength(problems.length);
   });
 });
