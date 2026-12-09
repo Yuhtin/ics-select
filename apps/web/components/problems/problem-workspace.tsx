@@ -29,6 +29,7 @@ import {
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
+import { invalidatePlanQueries } from '../../lib/problems/plan-link';
 import { solvedLabel } from '../../lib/problems/progress';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -245,6 +246,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
       // The member's status on the problem list follows their submissions.
       void queryClient.invalidateQueries({ queryKey: problemKeys.list, exact: true });
+      invalidatePlanQueries(queryClient, window.location.search);
       // The first accepted submission sets the first-solved time.
       if (stored.verdict === 'ACCEPTED' && !progress.data?.firstSolvedAt) {
         await queryClient.invalidateQueries({ queryKey: problemKeys.progress(problem.slug), exact: true });

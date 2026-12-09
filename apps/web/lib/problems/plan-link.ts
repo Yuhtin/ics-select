@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import type { LinkedProblem } from '../queries/problems';
 
 // The ids the API accepts: a short run of letters, digits, `_` and `-`.
@@ -26,4 +27,15 @@ export function problemProgressLine(problem: LinkedProblem): string {
   }
   if (problem.submissions > 0) return `Attempted · ${submissions(problem.submissions)}`;
   return 'Not started';
+}
+
+/**
+ * A stored submission changes the progress shown with plan items: marks the
+ * home, and the plan item named by the address (`search`, the page's query
+ * string) when there is one, to be read again.
+ */
+export function invalidatePlanQueries(queryClient: QueryClient, search: string): void {
+  void queryClient.invalidateQueries({ queryKey: ['me', 'home'], exact: true });
+  const itemId = planItemIdFrom(new URLSearchParams(search).get('from'));
+  if (itemId) void queryClient.invalidateQueries({ queryKey: ['me', 'item', itemId], exact: true });
 }

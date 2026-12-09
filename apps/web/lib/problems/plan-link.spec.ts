@@ -1,6 +1,7 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import type { LinkedProblem } from '../queries/problems';
-import { planItemIdFrom, problemHrefFromItem, problemProgressLine } from './plan-link';
+import { invalidatePlanQueries, planItemIdFrom, problemHrefFromItem, problemProgressLine } from './plan-link';
 
 const linked = (o: Partial<LinkedProblem> = {}): LinkedProblem => ({
   slug: 'two-sum', status: 'NOT_STARTED', submissions: 0, acceptedAtSubmission: null, solvedAfterViewingSolution: false, ...o,
@@ -65,5 +66,34 @@ describe('problemHrefFromItem', () => {
   it('round-trips through the query string', () => {
     const url = new URL(problemHrefFromItem('two-sum', 'member-a_item-1'), 'http://localhost');
     expect(planItemIdFrom(url.searchParams.get('from'))).toBe('member-a_item-1');
+  });
+});
+
+describe('invalidatePlanQueries', () => {
+  const seeded = () => {
+    const client = new QueryClient();
+    client.setQueryData(['me', 'home'], {});
+    client.setQueryData(['me', 'item', 'item-1'], {});
+    client.setQueryData(['me', 'item', 'item-2'], {});
+    client.setQueryData(['problem-list'], []);
+    return client;
+  };
+  const stale = (client: QueryClient, key: unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+  it('marks the home and the item the visit came from', () => {
+    const client = seeded();
+    invalidatePlanQueries(client, '?from=item%3Aitem-1');
+    expect(stale(client, ['me', 'home'])).toBe(true);
+    expect(stale(client, ['me', 'item', 'item-1'])).toBe(true);
+    expect(stale(client, ['me', 'item', 'item-2'])).toBe(false);
+    expect(stale(client, ['problem-list'])).toBe(false);
+  });
+
+  it.each(['', '?from=item-1', '?from=item%3A..%2Fitem-1', '?other=item%3Aitem-1'])('marks only the home for %j', (search) => {
+    const client = seeded();
+    invalidatePlanQueries(client, search);
+    expect(stale(client, ['me', 'home'])).toBe(true);
+    expect(stale(client, ['me', 'item', 'item-1'])).toBe(false);
+    expect(stale(client, ['me', 'item', 'item-2'])).toBe(false);
   });
 });
