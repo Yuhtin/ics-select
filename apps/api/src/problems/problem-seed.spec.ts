@@ -13,6 +13,7 @@ import {
   problemSeedIssues,
   problemSetIssues,
   pythonParamNames,
+  requiredType,
   stripPythonCommentsAndStrings,
   validateProblemSeed,
   type ProblemCaseSeed,
@@ -136,6 +137,21 @@ describe('stripPythonCommentsAndStrings', () => {
     ['a string left open at the end of its line', 'x = "abc\ny = 2', 'x =     \ny = 2'],
   ])('blanks %s', (_label, code, stripped) => {
     expect(stripPythonCommentsAndStrings(code)).toBe(stripped);
+  });
+});
+
+describe('requiredType', () => {
+  it.each([
+    ['list[int]', 'list[int]'],
+    ['List[ List[int] ]', 'list[list[int]]'],
+    ['Optional[list[int]]', 'list[int]'],
+    ['typing.Optional[int]', 'int'],
+    ['list[int] | None', 'list[int]'],
+    ['None | list[int]', 'list[int]'],
+    ['Optional[Optional[str] | None]', 'str'],
+    ['list[Optional[int]]', 'list[optional[int]]'],
+  ])('%s -> %s', (annotation, type) => {
+    expect(requiredType(annotation)).toBe(type);
   });
 });
 
@@ -401,20 +417,46 @@ describe('problemSeedIssues', () => {
     ]);
   });
 
-  it('accepts an order-free comparison only for a list return type', () => {
-    expect(lines(seed({ comparison: 'ANY_ORDER_OUTER', returnType: 'int' }))).toEqual([
-      'sum: comparison: ANY_ORDER_OUTER needs a list as return type, but returnType is "int"',
-    ]);
-    expect(lines(seed({ comparison: 'ANY_ORDER_OUTER', returnType: 'list[int]' }))).toEqual([]);
-    expect(lines(seed({ comparison: 'ANY_ORDER_OUTER', returnType: 'list[list[int]]' }))).toEqual([]);
+  it.each(['list[int]', 'list[list[int]]', 'list', 'List[int]', 'Optional[list[int]]', 'list[int] | None', 'None | list[str]'])(
+    'accepts the outer order-free comparison for the return type %s',
+    (returnType) => {
+      expect(lines(seed({ comparison: 'ANY_ORDER_OUTER', returnType }))).toEqual([]);
+    },
+  );
+
+  it.each(['int', 'str', 'dict[str, list[int]]', 'tuple[int, int]', 'Optional[int]', 'listing', 'set[int]'])(
+    'refuses the outer order-free comparison for the return type %s',
+    (returnType) => {
+      expect(lines(seed({ comparison: 'ANY_ORDER_OUTER', returnType }))).toEqual([
+        `sum: comparison: ANY_ORDER_OUTER needs a list as return type, but returnType is "${returnType}"`,
+      ]);
+    },
+  );
+
+  it.each([
+    'list[list[str]]',
+    'list[tuple[int, int]]',
+    'list[set[int]]',
+    'List[List[int]]',
+    'Optional[list[list[int]]]',
+    'list[list[int]] | None',
+    'list[ list[int] ]',
+  ])('accepts the nested order-free comparison for the return type %s', (returnType) => {
+    expect(lines(seed({ comparison: 'ANY_ORDER_NESTED', returnType }))).toEqual([]);
   });
 
-  it('accepts the nested order-free comparison only for a list of lists', () => {
-    expect(lines(seed({ comparison: 'ANY_ORDER_NESTED', returnType: 'list[int]' }))).toEqual([
-      'sum: comparison: ANY_ORDER_NESTED needs a list of lists as return type, but returnType is "list[int]"',
-    ]);
-    expect(lines(seed({ comparison: 'ANY_ORDER_NESTED', returnType: 'list[list[str]]' }))).toEqual([]);
+  it.each(['list[int]', 'list', 'list[str]', 'list[dict[str, int]]', 'tuple[list[int]]', 'int', 'Optional[list[int]]'])(
+    'refuses the nested order-free comparison for the return type %s',
+    (returnType) => {
+      expect(lines(seed({ comparison: 'ANY_ORDER_NESTED', returnType }))).toEqual([
+        `sum: comparison: ANY_ORDER_NESTED needs a list of lists, tuples or sets as return type, but returnType is "${returnType}"`,
+      ]);
+    },
+  );
+
+  it('accepts any return type for the exact comparison', () => {
     expect(lines(seed({ comparison: 'EXACT', returnType: 'list[list[str]]' }))).toEqual([]);
+    expect(lines(seed({ comparison: 'EXACT', returnType: 'int' }))).toEqual([]);
   });
 
   it('accepts well-formed constraints', () => {

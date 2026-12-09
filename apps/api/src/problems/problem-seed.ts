@@ -306,17 +306,31 @@ function checkCode(p: ProblemSeed, issue: Report): void {
   }
 }
 
+/**
+ * A type annotation in lower case and without spaces, with what makes it
+ * optional taken off: `Optional[X]`, `X | None` and `None | X` all give `x`.
+ */
+export function requiredType(annotation: string): string {
+  let type = annotation.replace(/\s+/g, '').toLowerCase();
+  for (;;) {
+    const inner =
+      /^(?:typing\.)?optional\[(.*)\]$/.exec(type)?.[1] ?? /^(.*)\|none$/.exec(type)?.[1] ?? /^none\|(.*)$/.exec(type)?.[1];
+    if (inner === undefined) return type;
+    type = inner;
+  }
+}
+
 function checkComparison(p: ProblemSeed, issue: Report): void {
   if (!(COMPARISON_MODES as readonly string[]).includes(p.comparison)) {
     issue('comparison', `"${p.comparison}" is not a comparison mode (expected one of ${COMPARISON_MODES.join(', ')})`);
     return;
   }
-  const returnType = String(p.returnType).replace(/\s+/g, '').toLowerCase();
-  if (p.comparison === 'ANY_ORDER_OUTER' && !returnType.startsWith('list[')) {
+  const returnType = requiredType(String(p.returnType));
+  if (p.comparison === 'ANY_ORDER_OUTER' && !/^list(\[|$)/.test(returnType)) {
     issue('comparison', `ANY_ORDER_OUTER needs a list as return type, but returnType is "${p.returnType}"`);
   }
-  if (p.comparison === 'ANY_ORDER_NESTED' && !returnType.startsWith('list[list[')) {
-    issue('comparison', `ANY_ORDER_NESTED needs a list of lists as return type, but returnType is "${p.returnType}"`);
+  if (p.comparison === 'ANY_ORDER_NESTED' && !/^list\[(list|tuple|set)\[/.test(returnType)) {
+    issue('comparison', `ANY_ORDER_NESTED needs a list of lists, tuples or sets as return type, but returnType is "${p.returnType}"`);
   }
 }
 
