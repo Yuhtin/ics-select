@@ -20,6 +20,7 @@ function fakePrisma() {
     cycleMembership: { findMany: jest.fn(async () => []) },
     weeklyPlan: { findMany: jest.fn(async () => []) },
     classAttendance: { findMany: jest.fn(async () => []) },
+    problemSubmission: { findMany: jest.fn(async () => [] as unknown[]) },
   };
 }
 
@@ -30,6 +31,22 @@ describe('MeService', () => {
     const result = await svc.exportForUser('u-1');
     expect(result.user.email).toBe('a@x.com');
     expect(result.plans).toEqual([]);
+  });
+
+  it('exportForUser includes the member\'s own problem submissions, oldest first', async () => {
+    const prisma = fakePrisma();
+    const submission = {
+      id: 's1', problem: { slug: 'two-sum', title: 'Two Sum' }, language: 'python', code: 'def f(): pass',
+      verdict: 'ACCEPTED', passedCases: 3, totalCases: 3, failedCase: null, elapsedMs: 9,
+      evaluatedBy: 'BROWSER', verified: false, createdAt: new Date(),
+    };
+    prisma.problemSubmission.findMany.mockResolvedValue([submission]);
+    const result = await new MeService(prisma as any).exportForUser('u-1');
+    expect(result.problemSubmissions).toEqual([submission]);
+    const query = (prisma.problemSubmission.findMany.mock.calls[0] as unknown[])[0] as any;
+    expect(query.where).toEqual({ userId: 'u-1' });
+    expect(query.orderBy).toEqual({ createdAt: 'asc' });
+    expect(query.select.code).toBe(true);
   });
 
   it('deleteUser calls prisma.user.delete', async () => {

@@ -9,7 +9,25 @@ export class MeService {
   async exportForUser(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('user not found');
-    const [availability, memberships, plans, attendance] = await Promise.all([
+    const [problemSubmissions, availability, memberships, plans, attendance] = await Promise.all([
+      this.prisma.problemSubmission.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          problem: { select: { slug: true, title: true } },
+          language: true,
+          code: true,
+          verdict: true,
+          passedCases: true,
+          totalCases: true,
+          failedCase: true,
+          elapsedMs: true,
+          evaluatedBy: true,
+          verified: true,
+          createdAt: true,
+        },
+      }),
       this.prisma.memberAvailability.findUnique({ where: { userId } }),
       this.prisma.cycleMembership.findMany({ where: { userId }, include: { cycle: true } }),
       this.prisma.weeklyPlan.findMany({
@@ -41,6 +59,7 @@ export class MeService {
       memberships,
       plans,
       attendance,
+      problemSubmissions,
     };
   }
 
