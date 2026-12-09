@@ -46,9 +46,81 @@ const SELECT = {
   },
 };
 
+/** Where the member stands on a problem, from their own submissions. */
+export type ProblemStatus = 'SOLVED' | 'ATTEMPTED' | 'NOT_STARTED';
+
+export interface ProblemTopicDto {
+  id: string;
+  slug: string;
+  label: string;
+  isPrimary: boolean;
+  /** Position of the problem within this topic, or null when none is set. */
+  order: number | null;
+  /** Position of the topic in the study sequence. */
+  topicOrder: number;
+}
+
+export interface ProblemListItemDto {
+  slug: string;
+  title: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
+  /** Topics of the linked library item, the primary one first; empty when the problem has no item. */
+  topics: ProblemTopicDto[];
+  status: ProblemStatus;
+}
+
+// A row of the list shows the title, the difficulty and the topics.
+const LIST_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  libraryItem: {
+    select: {
+      difficulty: true,
+      topics: {
+        select: {
+          isPrimary: true,
+          order: true,
+          topic: { select: { id: true, slug: true, label: true, order: true } },
+        },
+      },
+    },
+  },
+};
+
 @Injectable()
 export class ProblemsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Every problem, with the status of `userId` on each. */
+  async list(userId: string): Promise<ProblemListItemDto[]> {
+    const [problems, verdicts] = await Promise.all([
+      this.prisma.problem.findMany({ select: LIST_SELECT, orderBy: { title: 'asc' } }),
+      // One row per (problem, verdict) the member has ever received.
+      this.prisma.problemSubmission.groupBy({ by: ['problemId', 'verdict'], where: { userId } }),
+    ]);
+    const status = new Map<string, ProblemStatus>();
+    for (const v of verdicts) {
+      if (v.verdict === 'ACCEPTED') status.set(v.problemId, 'SOLVED');
+      else if (!status.has(v.problemId)) status.set(v.problemId, 'ATTEMPTED');
+    }
+    return problems.map((p) => ({
+      slug: p.slug,
+      title: p.title,
+      difficulty: p.libraryItem?.difficulty ?? null,
+      topics: (p.libraryItem?.topics ?? [])
+        .map((t) => ({
+          id: t.topic.id,
+          slug: t.topic.slug,
+          label: t.topic.label,
+          isPrimary: t.isPrimary,
+          order: t.order,
+          topicOrder: t.topic.order,
+        }))
+        .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.topicOrder - b.topicOrder || a.label.localeCompare(b.label)),
+      status: status.get(p.id) ?? 'NOT_STARTED',
+    }));
+  }
 
   async getBySlug(slug: string): Promise<ProblemDto> {
     const p = await this.prisma.problem.findUnique({ where: { slug }, select: SELECT });
