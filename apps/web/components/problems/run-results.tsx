@@ -80,7 +80,7 @@ function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgeme
       )}
       {status === 'CONSTRAINT_VIOLATED' && result.error && (
         <p data-testid="case-violation" className="mt-3 rounded-input bg-danger-soft p-3 font-sans text-sm leading-relaxed text-fg">
-          {result.error}
+          {displayText(result.error)}
         </p>
       )}
       {status === 'TIME_LIMIT_EXCEEDED' && (
