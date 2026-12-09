@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 
 const API_BASE = 'http://localhost:3001';
 const member = {
@@ -64,7 +64,17 @@ type Stored = { id: string; verdict: string; createdAt: string } & Record<string
  * Stands in for the API. The linked problem served with the plan item follows
  * the submissions stored during the test, as the API derives it.
  */
-async function mockPlan(page: Page, options: { problem?: Linked | null; legacyItem?: boolean } = {}) {
+type HeroState = 'now' | 'up_next' | 'running_late';
+type MockOptions = {
+  problem?: Linked | null;
+  legacyItem?: boolean;
+  /** Which hero the home shows; "up_next" when omitted. */
+  hero?: HeroState;
+  /** The hero shows the item whose material has no problem. */
+  heroWithoutProblem?: boolean;
+};
+
+async function mockPlan(page: Page, options: MockOptions = {}) {
   const initial = options.problem === undefined ? linked() : options.problem;
   const submissions: Stored[] = [];
   const current = (): Linked | null => {
@@ -110,7 +120,8 @@ async function mockPlan(page: Page, options: { problem?: Linked | null; legacyIt
       const first = withProblem(current());
       return route.fulfill({
         json: {
-          hero: { state: 'up_next', item: first, minutesUntil: 30 }, today: [first, withoutProblem], late: [], days: [],
+          hero: { state: options.hero ?? 'up_next', item: options.heroWithoutProblem ? withoutProblem : first, minutesUntil: 30, minutesLate: 30 },
+          today: [first, withoutProblem], late: [], days: [],
           unscheduled: [], streak: { current: 1, last7: [false, false, false, false, false, false, true] },
           carryOverReflection: null, topicCoverage: [], studyTime: null,
         },
@@ -155,11 +166,13 @@ async function mockPlan(page: Page, options: { problem?: Linked | null; legacyIt
 const pathOf = (r: Request) => new URL(r.url()).pathname;
 /** Requests that would change the outcome of a plan item. */
 const outcomeWrites = (requests: Request[]) => requests.filter((r) => r.method() !== 'GET' && /\/items\/[^/]+\/outcome$/.test(pathOf(r)));
-const solveHere = (page: Page) => page.getByRole('link', { name: /Solve here/ });
+const solveHere = (scope: Page | Locator) => scope.getByRole('link', { name: /Solve here/ });
 const progressLine = (page: Page) => page.getByTestId('problem-progress');
 const backToItem = (page: Page) => page.getByRole('link', { name: 'Back to plan item' });
 const note = (page: Page) => page.getByTestId('plan-item-note');
 const FROM_ITEM = '/me/problems/two-sum?from=item%3Aitem-two-sum';
+const hero = (page: Page) => page.getByTestId('current-focus');
+const planRow = (page: Page) => page.getByTestId('plan-row');
 
 async function submitCode(page: Page, code: string) {
   await page.getByRole('textbox', { name: 'Code editor' }).fill(code);
@@ -221,10 +234,11 @@ test.describe('Problem in the weekly plan', () => {
   test('the plan list offers "Solve here" only on the row whose material has a problem', async ({ page }) => {
     await mockPlan(page);
     await page.goto('/me');
-    const row = page.getByTestId('plan-row');
+    const row = planRow(page);
     await expect(row).toHaveCount(1);
     await expect(row).toContainText('LeetCode 1 — Two Sum');
-    await expect(solveHere(page)).toHaveCount(1);
+    await expect(page.getByRole('main').getByRole('link', { name: /Solve here/ })).toHaveCount(2); // the row and the hero
+    await expect(row.getByRole('link', { name: /Solve here/ })).toHaveText('Solve here');
     await expect(row.getByRole('link', { name: 'Solve here: LeetCode 1 — Two Sum' })).toHaveAttribute('href', FROM_ITEM);
     // The row itself still opens the item.
     await row.getByRole('button', { name: /LeetCode 1 — Two Sum/ }).click();
@@ -234,19 +248,82 @@ test.describe('Problem in the weekly plan', () => {
   test('"Solve here" in the plan list opens the problem, with the way back to the item', async ({ page }) => {
     await mockPlan(page);
     await page.goto('/me');
-    await solveHere(page).click();
+    await solveHere(planRow(page)).click();
     await expect(page).toHaveURL(/\/me\/problems\/two-sum\?from=item%3Aitem-two-sum$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Two Sum' })).toBeVisible();
     await backToItem(page).click();
     await expect(page).toHaveURL(/\/me\/item\/item-two-sum$/);
   });
 
+  for (const width of [320, 390]) {
+    test(`the plan row keeps "Solve here" as an icon at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await mockPlan(page);
+      await page.goto('/me');
+      const link = solveHere(planRow(page));
+      await expect(link).toBeVisible();
+      // The words are not shown; the name and the touch target stay.
+      await expect(link.getByText('Solve here')).toBeHidden();
+      await expect(link).toHaveAccessibleName('Solve here: LeetCode 1 — Two Sum');
+      await expect(link).toHaveAttribute('href', FROM_ITEM);
+      const box = (await link.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeLessThan(60);
+      // The title keeps the room beside it.
+      const title = (await planRow(page).getByText('LeetCode 1 — Two Sum').boundingBox())!;
+      expect(title.x + title.width).toBeLessThanOrEqual(box.x);
+      expect(title.width).toBeGreaterThan(width * 0.4);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
+  }
+
+  for (const state of ['now', 'up_next', 'running_late'] as const) {
+    test(`the hero offers a neutral "Solve here" after its action: ${state}`, async ({ page }) => {
+      await mockPlan(page, { hero: state });
+      await page.goto('/me');
+      const cta = hero(page).getByRole('link', { name: { now: 'Start study', up_next: 'Open', running_late: 'Catch up' }[state] });
+      const link = solveHere(hero(page));
+      await expect(cta).toHaveAttribute('href', '/me/item/item-two-sum');
+      await expect(link).toHaveAttribute('href', FROM_ITEM);
+      await expect(link).toHaveText('Solve here');
+      // After the action, on its line, and not filled like it.
+      const [ctaBox, linkBox] = [(await cta.boundingBox())!, (await link.boundingBox())!];
+      expect(linkBox.x).toBeGreaterThanOrEqual(ctaBox.x + ctaBox.width);
+      expect(linkBox.y).toBe(ctaBox.y);
+      expect(linkBox.height).toBe(ctaBox.height);
+      const background = (l: Locator) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(await background(link)).not.toBe(await background(cta));
+      await expect(link).toHaveCSS('border-top-width', '1px');
+      await expect(link).toHaveCSS('box-shadow', 'none');
+      await link.click();
+      await expect(page).toHaveURL(/\/me\/problems\/two-sum\?from=item%3Aitem-two-sum$/);
+    });
+  }
+
+  test('the hero of an item with no problem has its action alone', async ({ page }) => {
+    await mockPlan(page, { heroWithoutProblem: true });
+    await page.goto('/me');
+    await expect(hero(page).getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/me/item/item-video');
+    await expect(hero(page).getByRole('link')).toHaveCount(1);
+  });
+
+  test('the hero stacks "Solve here" under its action on a phone-sized screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await mockPlan(page);
+    await page.goto('/me');
+    const [ctaBox, linkBox] = [
+      (await hero(page).getByRole('link', { name: 'Open' }).boundingBox())!,
+      (await solveHere(hero(page)).boundingBox())!,
+    ];
+    expect(linkBox.y).toBeGreaterThanOrEqual(ctaBox.y + ctaBox.height);
+    expect(linkBox.width).toBe(ctaBox.width);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
   test('"Solve here" stays on a phone-sized screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockPlan(page);
-    await page.goto('/me');
-    await expect(solveHere(page)).toBeVisible();
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.goto('/me/item/item-two-sum');
     await expect(solveHere(page)).toBeVisible();
     await solveHere(page).click();
