@@ -6,6 +6,7 @@ import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard.js';
 import { ProblemSubmissionsService } from './problem-submissions.service.js';
 import { ProblemsService } from './problems.service.js';
+import { memberId, problemSlug, submissionId } from './route-params.js';
 
 // An invalid body is answered with 400 here, in the standard error envelope.
 function parseSubmission(body: unknown): SubmissionInput {
@@ -29,20 +30,20 @@ export class ProblemsController {
 
   @Get(':slug')
   get(@Param('slug') slug: string) {
-    return this.service.getBySlug(slug);
+    return this.service.getBySlug(problemSlug(slug));
   }
 
   /** The full battery, fetched when the member submits. */
   @Get(':slug/cases')
   battery(@Param('slug') slug: string) {
-    return this.submissions.getBattery(slug);
+    return this.submissions.getBattery(problemSlug(slug));
   }
 
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: SUBMIT_RATE_LIMIT })
   @Post(':slug/submissions')
   submit(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string, @Body() body: unknown) {
-    return this.submissions.create(user, slug, parseSubmission(body));
+    return this.submissions.create(user, problemSlug(slug), parseSubmission(body));
   }
 
   @Get(':slug/submissions')
@@ -51,11 +52,12 @@ export class ProblemsController {
     @Param('slug') slug: string,
     @Query('userId') userId?: unknown,
   ) {
-    return this.submissions.list(user, slug, typeof userId === 'string' && userId ? userId : undefined);
+    const named = typeof userId === 'string' && userId ? memberId(userId) : undefined;
+    return this.submissions.list(user, problemSlug(slug), named);
   }
 
   @Get(':slug/submissions/:id')
   getSubmission(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string, @Param('id') id: string) {
-    return this.submissions.get(user, slug, id);
+    return this.submissions.get(user, problemSlug(slug), submissionId(id));
   }
 }

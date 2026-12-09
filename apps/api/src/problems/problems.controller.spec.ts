@@ -4,9 +4,11 @@ import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard';
 import { ProblemsController, SUBMIT_RATE_LIMIT } from './problems.controller';
 
 const member = { sub: 'm1', role: 'MEMBER' } as any;
+const M2 = 'cm2aaaaaaaaaaaaaaaaaaaaaa';
+const S1 = 'cs1aaaaaaaaaaaaaaaaaaaaaa';
 const accepted = {
   language: 'python', code: 'def two_sum(nums, target):\n    return [0, 1]\n',
-  verdict: 'ACCEPTED', passed: 3, total: 3, failedCase: null, elapsedMs: 9,
+  verdict: 'ACCEPTED', passed: 3, total: 3, batteryHash: 'ab'.repeat(32), failedCase: null, elapsedMs: 9,
 };
 const wrong = {
   ...accepted, verdict: 'WRONG_ANSWER', passed: 1,
@@ -54,6 +56,8 @@ describe('ProblemsController', () => {
     ['code above the limit', { ...accepted, code: 'x'.repeat(SUBMISSION_CODE_MAX_LENGTH + 1) }],
     ['an unknown language', { ...accepted, language: 'ruby' }],
     ['an extra field', { ...accepted, verified: true }],
+    ['no battery fingerprint', { ...accepted, batteryHash: undefined }],
+    ['a malformed battery fingerprint', { ...accepted, batteryHash: 'xyz' }],
     ['code with U+0000', { ...accepted, code: 'x = "\u0000"' }],
     ['code with an unpaired surrogate', { ...accepted, code: 'x = "\ud800"' }],
     ['a message with U+0000', { ...constraint, failedCase: { ...constraint.failedCase, error: 'a\u0000' } }],
@@ -86,14 +90,44 @@ describe('ProblemsController', () => {
   });
 
   it('forwards a userId filter and ignores a repeated one', () => {
-    ctrl.listSubmissions(member, 'two-sum', 'm2');
-    expect(submissions.list).toHaveBeenLastCalledWith(member, 'two-sum', 'm2');
+    ctrl.listSubmissions(member, 'two-sum', M2);
+    expect(submissions.list).toHaveBeenLastCalledWith(member, 'two-sum', M2);
     ctrl.listSubmissions(member, 'two-sum', ['a', 'b']);
     expect(submissions.list).toHaveBeenLastCalledWith(member, 'two-sum', undefined);
   });
 
+  const BAD_SLUGS = ['two-sum\u0000', '\u0000', 'Two-Sum', 'two_sum', 'two--sum', '-two', 'two sum', '../x', 'a'.repeat(101)];
+  const BAD_IDS = ['s1\u0000', '\u0000', 's1', 'C' + 'a'.repeat(24), 'c' + 'a'.repeat(25), `c${'a'.repeat(23)}'`];
+
+  it.each(BAD_SLUGS)('answers 404 for the slug %j before any query', (slug) => {
+    expect(() => ctrl.get(slug)).toThrow(NotFoundException);
+    expect(() => ctrl.battery(slug)).toThrow(NotFoundException);
+    expect(() => ctrl.submit(member, slug, accepted)).toThrow(NotFoundException);
+    expect(() => ctrl.listSubmissions(member, slug)).toThrow(NotFoundException);
+    expect(() => ctrl.getSubmission(member, slug, S1)).toThrow(NotFoundException);
+    for (const fn of [service.getBySlug, ...Object.values(submissions)]) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(BAD_IDS)('answers 404 for the submission id %j before any query', (id) => {
+    expect(() => ctrl.getSubmission(member, 'two-sum', id)).toThrow(NotFoundException);
+    expect(submissions.get).not.toHaveBeenCalled();
+  });
+
+  it.each(BAD_IDS)('answers 404 for the userId %j before any query', (id) => {
+    expect(() => ctrl.listSubmissions(member, 'two-sum', id)).toThrow(NotFoundException);
+    expect(submissions.list).not.toHaveBeenCalled();
+  });
+
+  it('accepts the slugs and ids this schema produces', () => {
+    service.getBySlug.mockResolvedValue({});
+    for (const slug of ['two-sum', 'product-of-array-except-self', '3sum', 'a']) void ctrl.get(slug);
+    expect(service.getBySlug).toHaveBeenCalledTimes(4);
+    ctrl.getSubmission(member, 'two-sum', 'cmb1x2y3z0000abcd1234efgh');
+    expect(submissions.get).toHaveBeenCalledTimes(1);
+  });
+
   it('reads one submission', () => {
-    ctrl.getSubmission(member, 'two-sum', 's1');
-    expect(submissions.get).toHaveBeenCalledWith(member, 'two-sum', 's1');
+    ctrl.getSubmission(member, 'two-sum', S1);
+    expect(submissions.get).toHaveBeenCalledWith(member, 'two-sum', S1);
   });
 });
