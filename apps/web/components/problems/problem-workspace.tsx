@@ -38,7 +38,6 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
 import { PlanItemOutcomeNote } from './plan-item-link';
 import { ProblemSolution } from './problem-solution';
-import { ProblemPageNote } from './problem-page-note';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
 import { SubmissionHistory } from './submission-history';
@@ -140,45 +139,52 @@ function ComputerRequired() {
   );
 }
 
-/** Waits for the signed-in member: the draft in the editor is theirs. */
-export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
-  const { user, isLoading, refetch } = useAuth();
+/** Stands where the editor would be while the signed-in member is not known: the draft in the editor is theirs. */
+function MemberPending({ failed, onRetry }: { failed: boolean; onRetry: () => Promise<void> }) {
   const [retrying, setRetrying] = useState(false);
-  if (isLoading) return <ProblemPageNote role="status">Loading…</ProblemPageNote>;
-  if (!user) {
-    const retry = async () => {
-      setRetrying(true);
-      try {
-        await refetch();
-      } finally {
-        setRetrying(false);
-      }
-    };
-    return (
-      <ProblemPageNote role="alert">
-        <p>Could not load your account.</p>
-        <Button variant="ghost" size="sm" className="mt-4" disabled={retrying} onClick={retry}>
-          Try again
-        </Button>
-      </ProblemPageNote>
-    );
-  }
-  // The editor exists only for a known member, so the draft it reads and writes is always theirs.
-  return <Workspace key={user.id} problem={problem} memberId={user.id} />;
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  return (
+    <section
+      aria-label="Editor"
+      data-testid="editor-pending"
+      className="rounded-card border border-border-token bg-surface p-4 font-sans text-sm text-fg-mute"
+    >
+      {failed ? (
+        <div role="alert">
+          <p>Could not load your account.</p>
+          <Button variant="ghost" size="sm" className="mt-4" disabled={retrying} onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <p role="status">Loading…</p>
+      )}
+    </section>
+  );
 }
 
-function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: string }) {
+export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
+  const auth = useAuth();
+  // The editor waits for the member; the statement, the hints and the history do not.
+  const memberId = auth.user?.id ?? null;
   const queryClient = useQueryClient();
   // A phone-sized screen has no editor, Run or Submit: it reads the statement
   // and the past submissions, and never asks for the interpreter.
   const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
-  // The draft belongs to the editor: without one, nothing is read or stored.
+  // The draft belongs to the editor of a known member: without either, nothing is read or stored.
   const draft = useProblemDraft({
     memberId,
     slug: problem.slug,
     language: problem.language,
     starterCode: problem.starterCode,
-    enabled: hasEditor,
+    enabled: hasEditor && memberId !== null,
     // A page that loaded without the editor had nowhere to type until now, so
     // the draft takes the place of the starter code.
     onLateRead: (restored) => {
@@ -229,7 +235,8 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
       if (window.matchMedia(EDITOR_LAYOUT_QUERY).matches) getCodeRunner().prepare?.();
     } else {
       // Keeps the code being written for when the editor is shown again.
-      setEditorDoc((d) => (d.code === code.current ? d : { ...d, code: code.current }));
+      const written = code.current;
+      if (written !== editorDoc.code) setEditorDoc({ code: written, revision: editorDoc.revision });
     }
     // Leaving the page, or a change between the two layouts, releases the interpreter.
     return () => getCodeRunner().dispose?.();
@@ -519,6 +526,10 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
           </div>
         ) : (
         <div className="min-w-0 space-y-6">
+          {memberId === null ? (
+            <MemberPending failed={auth.isError} onRetry={auth.refetch} />
+          ) : (
+          <>
           <section ref={editorSection} aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-border-token px-4 py-2">
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
@@ -623,6 +634,8 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
               <p className="font-sans text-sm text-fg-mute">{activity ? ACTIVITY_HINT[activity] : IDLE_HINT}</p>
             )}
           </section>
+          </>
+          )}
 
           <SubmissionHistory
             submissions={history.data}
@@ -630,7 +643,8 @@ function Workspace({ problem, memberId }: { problem: ProblemDto; memberId: strin
             isError={history.isError}
             onRetry={() => history.refetch()}
             openId={openId}
-            disabled={busy}
+            // Opening a submission puts its code in the editor, which waits for the member.
+            disabled={busy || memberId === null}
             onOpen={openSubmission}
             openError={openError}
             solved={solvedLabel(progress.data)}

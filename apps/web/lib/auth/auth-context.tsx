@@ -20,6 +20,8 @@ type User = {
 type AuthContextValue = {
   user: User | null;
   isLoading: boolean;
+  /** The request for the signed-in member failed; false while there is simply no member. */
+  isError: boolean;
   logout: () => Promise<void>;
   refetch: () => Promise<void>;
 };
@@ -88,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user: data ?? null,
         isLoading: !hydrated || isLoading,
+        isError: error !== null,
         logout,
         refetch: async () => {
           await refetch();

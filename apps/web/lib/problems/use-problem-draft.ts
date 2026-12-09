@@ -23,11 +23,12 @@ const STATUS: Record<SaveOutcome, DraftStatus> = {
 };
 
 interface ProblemDraftOptions {
-  memberId: string;
+  /** Null while the signed-in member is not known. */
+  memberId: string | null;
   slug: string;
   language: string;
   starterCode: string;
-  /** Whether the page has an editor. Without one the storage is neither read nor written. */
+  /** Whether the page has an editor for a known member. Otherwise the storage is neither read nor written. */
   enabled: boolean;
   /**
    * Called with the code the editor should hold when the draft is read after
@@ -48,9 +49,10 @@ const nothing = () => {};
  * remount the caller to change member or problem.
  */
 export function useProblemDraft({ memberId, slug, language, starterCode, enabled, onLateRead }: ProblemDraftOptions) {
+  // Called only while enabled, where the member is known; without one nothing is stored.
   const load = () => {
     const storage = browserDraftStorage();
-    const scope: DraftScope = { memberId, slug, language };
+    const scope: DraftScope | null = memberId === null ? null : { memberId, slug, language };
     const stored = readDraft(storage, scope, starterCode);
     return {
       initialCode: stored?.code ?? starterCode,
