@@ -37,6 +37,38 @@ export function useProblem(slug: string) {
   });
 }
 
+export type ProblemDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+/** Where the signed-in member stands on a problem. */
+export type ProblemStatus = 'SOLVED' | 'ATTEMPTED' | 'NOT_STARTED';
+
+export type ProblemTopicDto = {
+  id: string;
+  slug: string;
+  label: string;
+  isPrimary: boolean;
+  /** Position of the problem within this topic, or null when none is set. */
+  order: number | null;
+  /** Position of the topic in the study sequence. */
+  topicOrder: number;
+};
+
+export type ProblemListItemDto = {
+  slug: string;
+  title: string;
+  difficulty: ProblemDifficulty | null;
+  topics: ProblemTopicDto[];
+  status: ProblemStatus;
+};
+
+/** Every problem, with the signed-in member's status on each. */
+export function useProblems() {
+  return useQuery({
+    queryKey: ['problem-list'],
+    queryFn: () => apiFetch<ProblemListItemDto[]>('/problems'),
+    retry: false,
+  });
+}
+
 /** `hash` identifies these cases; a Submit sends it back with its result. */
 export type ProblemBatteryDto = { hash: string; cases: { args: JsonValue[]; expected: JsonValue }[] };
 
