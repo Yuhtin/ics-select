@@ -66,7 +66,7 @@ export function SubmissionResult({ problem, submission }: { problem: ProblemDto;
           {verdict !== 'CONSTRAINT_VIOLATED' && failedCase.error && (
             <pre
               data-testid="case-error"
-              className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
+              className="code-text mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
             >
               {displayText(failedCase.error)}
             </pre>

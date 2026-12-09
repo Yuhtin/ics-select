@@ -3,13 +3,24 @@ import { AlertTriangle, Ban, CheckCircle2, Clock, XCircle, type LucideIcon } fro
 import {
   CASE_TIME_LIMIT_MS,
   VERDICT_LABELS,
+  judgeCase,
+  type CaseExecution,
   type CaseJudgement,
+  type CaseOutput,
   type CaseStatus,
+  type JsonValue,
   type Judgement,
   type Verdict,
 } from '@ics-select/shared';
 import type { ProblemDto } from '../../lib/queries/problems';
 import { displayArgs, displayText, displayValue } from '../../lib/problems/format';
+import { CODE_TEXT, CaseStreams, ErrorLocation } from './case-output';
+
+/** The member's own case as it ran. It has no expected output, so it is never judged. */
+export type CustomCaseResult = { args: JsonValue[]; execution: CaseExecution };
+
+type GoToLine = (line: number) => void;
+type Failure = Exclude<CaseStatus, 'PASSED' | 'WRONG_ANSWER' | 'NOT_RUN'>;
 
 export const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
   ACCEPTED: { icon: CheckCircle2, text: 'text-success', border: 'border-success' },
@@ -32,12 +43,52 @@ export function Field({ label, children }: { label: string; children: string }) 
   return (
     <div className="grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-3">
       <dt className="font-sans text-xs text-fg-mute">{label}</dt>
-      <dd className="overflow-x-auto whitespace-pre font-mono text-[13px] text-fg">{children}</dd>
+      <dd className="code-text overflow-x-auto whitespace-pre font-mono text-[13px] text-fg">{children}</dd>
     </div>
   );
 }
 
-function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgement }) {
+/** What a case wrote, and how it ended when it did not return: the error, the broken rule or the time limit. */
+function CaseDiagnostics({
+  status, output, message, onGoToLine,
+}: {
+  status: CaseStatus;
+  output: CaseOutput;
+  message: string | null;
+  onGoToLine?: GoToLine;
+}) {
+  return (
+    <>
+      <CaseStreams output={output} />
+      {status === 'RUNTIME_ERROR' && message && (
+        <>
+          <pre
+            data-testid="case-error"
+            className={`${CODE_TEXT} mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 text-fg`}
+          >
+            {displayText(message)}
+          </pre>
+          <ErrorLocation output={output} onGoToLine={onGoToLine} />
+        </>
+      )}
+      {status === 'CONSTRAINT_VIOLATED' && message && (
+        <>
+          <p data-testid="case-violation" className="mt-3 rounded-input bg-danger-soft p-3 font-sans text-sm leading-relaxed text-fg">
+            {displayText(message)}
+          </p>
+          <ErrorLocation output={output} onGoToLine={onGoToLine} />
+        </>
+      )}
+      {status === 'TIME_LIMIT_EXCEEDED' && (
+        <p className="mt-3 font-sans text-sm text-fg-soft">
+          Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
+        </p>
+      )}
+    </>
+  );
+}
+
+function CaseRow({ problem, result, onGoToLine }: { problem: ProblemDto; result: CaseJudgement; onGoToLine?: GoToLine }) {
   const example = problem.examples[result.index];
   const { status } = result;
   const failed = status !== 'PASSED' && status !== 'NOT_RUN';
@@ -70,29 +121,56 @@ function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgeme
         <Field label="Expected">{displayValue(example.expected)}</Field>
         {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{displayValue(result.actual)}</Field>}
       </dl>
-      {status === 'RUNTIME_ERROR' && result.error && (
-        <pre
-          data-testid="case-error"
-          className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
-        >
-          {displayText(result.error)}
-        </pre>
-      )}
-      {status === 'CONSTRAINT_VIOLATED' && result.error && (
-        <p data-testid="case-violation" className="mt-3 rounded-input bg-danger-soft p-3 font-sans text-sm leading-relaxed text-fg">
-          {displayText(result.error)}
-        </p>
-      )}
-      {status === 'TIME_LIMIT_EXCEEDED' && (
-        <p className="mt-3 font-sans text-sm text-fg-soft">
-          Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
-        </p>
-      )}
+      <CaseDiagnostics status={status} output={result} message={result.error} onGoToLine={onGoToLine} />
     </li>
   );
 }
 
-export function RunResults({ problem, judgement }: { problem: ProblemDto; judgement: Judgement }) {
+/** The member's own case: its input, then what it returned or how it ended. No pass or fail mark. */
+function CustomCaseRow({ problem, result, onGoToLine }: { problem: ProblemDto; result: CustomCaseResult; onGoToLine?: GoToLine }) {
+  const { args, execution } = result;
+  // With nothing to compare against, a case that returned is neither passed nor wrong.
+  const outcome = judgeCase(null, execution, 'EXACT');
+  const failure: Failure | null = outcome === 'PASSED' || outcome === 'WRONG_ANSWER' ? null : outcome;
+  return (
+    <li
+      data-testid="custom-case-result"
+      data-status={failure ?? 'RETURNED'}
+      className={clsx(
+        'rounded-card border border-border-token bg-surface p-4',
+        failure && ['border-l-[3px]', VERDICT_STYLE[failure].border],
+      )}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Custom case</h3>
+        {failure && (
+          <span className={clsx('font-sans text-xs font-semibold', VERDICT_STYLE[failure].text)}>{STATUS_LABEL[failure]}</span>
+        )}
+      </div>
+      <dl className="mt-3 space-y-2">
+        <Field label="Input">{displayArgs(problem.params, args)}</Field>
+        {!failure && <Field label="Returned">{displayValue(execution.actual)}</Field>}
+      </dl>
+      <CaseDiagnostics
+        status={failure ?? 'PASSED'}
+        output={execution}
+        message={failure === 'CONSTRAINT_VIOLATED' ? (execution.violation ?? null) : execution.error}
+        onGoToLine={onGoToLine}
+      />
+    </li>
+  );
+}
+
+interface RunResultsProps {
+  problem: ProblemDto;
+  judgement: Judgement;
+  /** The member's own case, when one ran with the examples. */
+  custom?: CustomCaseResult | null;
+  /** Moves the editor's cursor to a line of the code. */
+  onGoToLine?: GoToLine;
+}
+
+export function RunResults({ problem, judgement, custom, onGoToLine }: RunResultsProps) {
   const style = VERDICT_STYLE[judgement.verdict];
   const Icon = style.icon;
   return (
@@ -107,7 +185,8 @@ export function RunResults({ problem, judgement }: { problem: ProblemDto; judgem
         </p>
       </div>
       <ul className="space-y-3">
-        {judgement.cases.map((c) => <CaseRow key={c.index} problem={problem} result={c} />)}
+        {judgement.cases.map((c) => <CaseRow key={c.index} problem={problem} result={c} onGoToLine={onGoToLine} />)}
+        {custom && <CustomCaseRow problem={problem} result={custom} onGoToLine={onGoToLine} />}
       </ul>
     </div>
   );
