@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiErrorResponse, apiFetch, getAccessToken, setAccessToken } from '../api/client';
-import { browserDraftStorage, clearMemberDrafts } from '../problems/draft-storage';
+import { browserDraftStorage, discardMemberDrafts } from '../problems/draft-storage';
 
 type User = {
   id: string;
@@ -42,18 +42,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     retry: false,
   });
 
-  const endSession = async () => {
+  const endSession = async (beforeRedirect?: () => void) => {
     await apiFetch('/auth/logout', { method: 'POST' }).catch(() => undefined);
     setAccessToken(null);
     queryClient.clear();
+    beforeRedirect?.();
     if (typeof window !== 'undefined') window.location.href = '/login';
   };
 
   // Signing out removes the member's code drafts from this browser. A session
   // that ends on its own keeps them for the next sign-in.
   const logout = async () => {
-    if (data) clearMemberDrafts(browserDraftStorage(), data.id);
-    await endSession();
+    const memberId = data?.id;
+    // Once now, and once more right before leaving: code typed while the
+    // sign-out request was on its way is dropped too.
+    const discard = () => {
+      if (memberId) discardMemberDrafts(browserDraftStorage(), memberId);
+    };
+    discard();
+    await endSession(discard);
   };
 
   // Auto-logout when /me declares the session invalid:
