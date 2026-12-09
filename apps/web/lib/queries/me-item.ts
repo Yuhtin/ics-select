@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ItemOutcome } from '@ics-select/shared';
 import { apiFetch } from '../api/client';
 import type { HomeResponse, HomeItem } from './me-home';
+import type { LinkedProblem } from './problems';
 
 export type ItemResponse = {
   id: string;
@@ -24,6 +25,8 @@ export type ItemResponse = {
     estimatedMinutes: number;
     topic: { slug: string; label: string } | null;
   };
+  /** The problem solved on the platform for this material. Absent or null when there is none. */
+  problem?: LinkedProblem | null;
   carriedFrom: {
     outcome: ItemOutcome;
     reflection: string | null;

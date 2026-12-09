@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, CodeXml, ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import type { ItemResponse } from '../../lib/queries/me-item';
 import { useSetItemOutcome } from '../../lib/queries/me-item';
@@ -15,6 +15,7 @@ import { formatTimeLocal, formatDateLocal } from '../../lib/format/time';
 import { GuidedFlow } from './guided-flow';
 import { GuidedTextResponse } from './guided-text-response';
 import { platformLabel, detectPlatform } from '../../lib/format/platform';
+import { problemHrefFromItem, problemProgressLine } from '../../lib/problems/plan-link';
 
 // Outcomes that require the member to report time spent. SKIPPED, STUCK
 // and PENDING are excluded — the member either didn't study the item or
@@ -139,6 +140,18 @@ export function ItemFocus({ item }: ItemFocusProps) {
     mutation.mutate({ planId: item.planId, itemId: item.id, outcome: o });
   }
 
+  const externalLink = item.libraryItem.url && (
+    <a
+      href={item.libraryItem.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-input bg-primary px-6 text-sm font-semibold text-primary-fg hover:bg-primary/90 md:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+    >
+      Open on {platformLabel(platform)}
+      <ExternalLink className="h-4 w-4" strokeWidth={1.5} />
+    </a>
+  );
+
   return (
     <div className="max-w-[800px] space-y-8">
       <Link
@@ -166,16 +179,24 @@ export function ItemFocus({ item }: ItemFocusProps) {
         </p>
       </header>
 
-      {item.libraryItem.url && (
-        <a
-          href={item.libraryItem.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-input bg-primary px-6 text-sm font-semibold text-primary-fg hover:bg-primary/90 md:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
-        >
-          Open on {platformLabel(platform)}
-          <ExternalLink className="h-4 w-4" strokeWidth={1.5} />
-        </a>
+      {item.problem ? (
+        <section aria-label="Problem" className="space-y-3">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center">
+            {externalLink}
+            <Link
+              href={problemHrefFromItem(item.problem.slug, item.id)}
+              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-input border border-border-token bg-surface px-6 text-sm font-semibold text-fg hover:bg-surface-hover md:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+            >
+              <CodeXml aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+              Solve here
+            </Link>
+          </div>
+          <p data-testid="problem-progress" className="font-sans text-sm text-fg-mute">
+            {problemProgressLine(item.problem)}
+          </p>
+        </section>
+      ) : (
+        externalLink
       )}
 
       {item.libraryItem.description && (
