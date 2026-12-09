@@ -1,6 +1,11 @@
 import {
+  CASE_VALUE_MAX_DEPTH,
+  NOT_JSON,
+  NOT_STORABLE_KEY,
+  NOT_STORABLE_TEXT,
   PROBLEM_CASES_MAX_BYTES,
-  findNonJsonValue,
+  TOO_DEEP,
+  findCaseValueIssue,
   findUnsafeInteger,
   formatProblemIssue,
   isPythonIdentifier,
@@ -48,9 +53,27 @@ describe('findUnsafeInteger', () => {
   });
 });
 
-describe('findNonJsonValue', () => {
-  it.each<[string, unknown, string | null]>([
-    ['scalars, lists and objects', [null, true, 1.5, 'a', [], { k: [1] }], null],
+const nested = (levels: number): unknown => {
+  let value: unknown = 0;
+  for (let i = 0; i < levels; i += 1) value = [value];
+  return value;
+};
+const cyclic = (): unknown[] => {
+  const list: unknown[] = [1];
+  list.push(list);
+  return list;
+};
+
+describe('findCaseValueIssue', () => {
+  it.each<[string, unknown]>([
+    ['scalars, lists and objects', [null, true, 1.5, 'a', [], { k: [1] }]],
+    ['text outside the basic plane', ['😀', { 'ключ': 'ação' }]],
+    ['nesting at the limit', nested(CASE_VALUE_MAX_DEPTH)],
+  ])('accepts %s', (_label, value) => {
+    expect(findCaseValueIssue(value)).toBeNull();
+  });
+
+  it.each<[string, unknown, string]>([
     ['undefined', undefined, '(root)'],
     ['NaN inside a list', [1, [Number.NaN]], '[1][0]'],
     ['an infinity inside an object', { a: Number.POSITIVE_INFINITY }, '.a'],
@@ -60,8 +83,35 @@ describe('findNonJsonValue', () => {
     ['a bigint', { n: BigInt(1) }, '.n'],
     // eslint-disable-next-line no-sparse-arrays
     ['a hole in a list', [1, , 3], '[1]'],
-  ])('%s', (_label, value, path) => {
-    expect(findNonJsonValue(value)).toBe(path);
+  ])('refuses %s as not JSON', (_label, value, path) => {
+    expect(findCaseValueIssue(value)).toEqual({ path, message: NOT_JSON });
+  });
+
+  it.each<[string, unknown, string]>([
+    ['U+0000 in a string', ['a\u0000b'], '[0]'],
+    ['a lone high surrogate', { word: 'a\ud83d' }, '.word'],
+    ['a lone low surrogate', '\ude00', '(root)'],
+  ])('refuses %s', (_label, value, path) => {
+    expect(findCaseValueIssue(value)).toEqual({ path, message: NOT_STORABLE_TEXT });
+  });
+
+  it.each<[string, unknown, string]>([
+    ['U+0000 in an object key', [{ 'a\u0000': 1 }], '[0]'],
+    ['a lone surrogate in an object key', { '\ud83d': 1 }, '(root)'],
+  ])('refuses %s', (_label, value, path) => {
+    expect(findCaseValueIssue(value)).toEqual({ path, message: NOT_STORABLE_KEY });
+  });
+
+  it('refuses nesting beyond the limit, for the whole value', () => {
+    expect(findCaseValueIssue(nested(CASE_VALUE_MAX_DEPTH + 1))).toEqual({ path: '(root)', message: TOO_DEEP });
+    expect(findCaseValueIssue(nested(50_000))).toEqual({ path: '(root)', message: TOO_DEEP });
+  });
+
+  it('refuses a value that contains itself the same way', () => {
+    expect(findCaseValueIssue(cyclic())).toEqual({ path: '(root)', message: TOO_DEEP });
+    const object: Record<string, unknown> = {};
+    object.self = { again: object };
+    expect(findCaseValueIssue(object)).toEqual({ path: '(root)', message: TOO_DEEP });
   });
 });
 
@@ -270,6 +320,36 @@ describe('problemSeedIssues', () => {
     expect(lines(withBattery({ args: [50, [1, Number.NaN]], expected: 1 }))).toEqual([`sum: battery[8].args[1][1]: ${notJson}`]);
     expect(lines(withBattery({ args: [50, 1], expected: { at: new Date(0) } }))).toEqual([`sum: battery[8].expected.at: ${notJson}`]);
     expect(lines(withExample({ args: [50, 1], expected: Number.POSITIVE_INFINITY }))).toEqual([`sum: examples[2].expected: ${notJson}`]);
+  });
+
+  it('rejects text the database cannot store, naming the case', () => {
+    const message = 'contains U+0000 or an unpaired surrogate, which the database cannot store';
+    expect(lines(withBattery({ args: [50, ['ok', 'a\u0000b']], expected: 1 }))).toEqual([`sum: battery[8].args[1][1]: ${message}`]);
+    expect(lines(withExample({ args: [50, 1], expected: 'a\ud83d' }))).toEqual([`sum: examples[2].expected: ${message}`]);
+  });
+
+  it('rejects an object key the database cannot store, naming the case', () => {
+    expect(lines(withBattery({ args: [50, 1], expected: { count: { 'a\u0000': 1 } } }))).toEqual([
+      'sum: battery[8].expected.count: has a key that contains U+0000 or an unpaired surrogate, which the database cannot store',
+    ]);
+  });
+
+  it('rejects a case value nested beyond the limit', () => {
+    expect(lines(withBattery({ args: [50, nested(CASE_VALUE_MAX_DEPTH + 1)], expected: 1 }))).toEqual([
+      'sum: battery[8].args: is nested deeper than 64 levels or contains itself',
+    ]);
+    expect(lines(withBattery({ args: [50, 1], expected: nested(100_000) }))).toEqual([
+      'sum: battery[8].expected: is nested deeper than 64 levels or contains itself',
+    ]);
+  });
+
+  it('rejects a case value that contains itself', () => {
+    expect(lines(withBattery({ args: [50, cyclic()], expected: 1 }))).toEqual([
+      'sum: battery[8].args: is nested deeper than 64 levels or contains itself',
+    ]);
+    expect(lines(withExample({ args: [50, 1], expected: cyclic() }))).toEqual([
+      'sum: examples[2].expected: is nested deeper than 64 levels or contains itself',
+    ]);
   });
 
   it('rejects an unsafe integer in args, at any depth', () => {

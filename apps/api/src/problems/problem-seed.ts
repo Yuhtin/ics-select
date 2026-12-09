@@ -2,6 +2,7 @@ import {
   COMPARISON_MODES,
   FORBIDDEN_CONSTRUCT_KINDS,
   PYTHON_OPERATOR_NAMES,
+  isStorableText,
   parseProblemConstraints,
   type ComparisonMode,
   type JsonValue,
@@ -70,31 +71,49 @@ export function findUnsafeInteger(value: unknown, path = ''): string | null {
   return null;
 }
 
+// Deepest nesting of a case value: a scalar is level 0, `[1]` is level 1.
+export const CASE_VALUE_MAX_DEPTH = 64;
+
+export const NOT_JSON = 'is not a JSON value (null, boolean, finite number, string, list or object)';
+export const NOT_STORABLE_TEXT = 'contains U+0000 or an unpaired surrogate, which the database cannot store';
+export const NOT_STORABLE_KEY = 'has a key that contains U+0000 or an unpaired surrogate, which the database cannot store';
+export const TOO_DEEP = `is nested deeper than ${CASE_VALUE_MAX_DEPTH} levels or contains itself`;
+
 /**
- * Path of the first value inside a case value that JSON cannot carry
- * (undefined, NaN, an infinity, a function, a Date, a hole in a list...), or
- * null when the whole value is plain JSON.
+ * The first reason a case value cannot be stored and sent as JSON, with the
+ * path of the offending part, or null when the value is sound:
+ * - something JSON cannot carry (undefined, NaN, an infinity, a function, a
+ *   Date, a hole in a list...);
+ * - a string or an object key with U+0000 or an unpaired surrogate;
+ * - nesting beyond CASE_VALUE_MAX_DEPTH, reported for the whole value. A
+ *   value that contains itself never ends, so it is reported the same way.
  */
-export function findNonJsonValue(value: unknown, path = ''): string | null {
-  const here = path || '(root)';
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? null : here;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      if (!(i in value)) return `${path}[${i}]`;
-      const found = findNonJsonValue(value[i], `${path}[${i}]`);
+export function findCaseValueIssue(value: unknown): { path: string; message: string } | null {
+  const walk = (v: unknown, path: string, depth: number): { path: string; message: string } | null => {
+    const here = path || '(root)';
+    if (v === null || typeof v === 'boolean') return null;
+    if (typeof v === 'string') return isStorableText(v) ? null : { path: here, message: NOT_STORABLE_TEXT };
+    if (typeof v === 'number') return Number.isFinite(v) ? null : { path: here, message: NOT_JSON };
+    if (typeof v !== 'object') return { path: here, message: NOT_JSON };
+    if (depth >= CASE_VALUE_MAX_DEPTH) return { path: '(root)', message: TOO_DEEP };
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i += 1) {
+        if (!(i in v)) return { path: `${path}[${i}]`, message: NOT_JSON };
+        const found = walk(v[i], `${path}[${i}]`, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) return { path: here, message: NOT_JSON };
+    for (const [key, item] of Object.entries(v)) {
+      if (!isStorableText(key)) return { path: here, message: NOT_STORABLE_KEY };
+      const found = walk(item, `${path}.${key}`, depth + 1);
       if (found) return found;
     }
     return null;
-  }
-  if (typeof value !== 'object') return here;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return here;
-  for (const [key, item] of Object.entries(value)) {
-    const found = findNonJsonValue(item, `${path}.${key}`);
-    if (found) return found;
-  }
-  return null;
+  };
+  return walk(value, '', 0);
 }
 
 /** Something wrong with a problem file: which problem, which field, what. */
@@ -310,6 +329,8 @@ function checkCases(p: ProblemSeed, issue: Report): void {
     ...p.battery.map((c, i) => ({ c, label: `battery[${i}]` })),
   ];
   const firstWithInput = new Map<string, string>();
+  // Cases whose values can be serialized: the only ones compared and measured.
+  const sound: ProblemCaseSeed[] = [];
   for (const { c, label } of cases) {
     if (!Array.isArray(c.args)) {
       issue(`${label}.args`, 'is not a list of arguments');
@@ -320,11 +341,13 @@ function checkCases(p: ProblemSeed, issue: Report): void {
     }
     if (c.expected === undefined) issue(`${label}.expected`, 'is missing');
     const values: [string, unknown][] = c.expected === undefined ? [['args', c.args]] : [['args', c.args], ['expected', c.expected]];
+    let serializable = true;
     for (const [name, value] of values) {
       const at = (path: string) => `${label}.${name}${path === '(root)' ? '' : path}`;
-      const notJson = findNonJsonValue(value);
-      if (notJson) {
-        issue(at(notJson), 'is not a JSON value (null, boolean, finite number, string, list or object)');
+      const found = findCaseValueIssue(value);
+      if (found) {
+        issue(at(found.path), found.message);
+        serializable = false;
         continue;
       }
       const unsafe = findUnsafeInteger(value);
@@ -332,6 +355,8 @@ function checkCases(p: ProblemSeed, issue: Report): void {
         issue(at(unsafe), `is an integer outside the safe range (±${Number.MAX_SAFE_INTEGER}) and cannot be stored exactly`);
       }
     }
+    if (!serializable) continue;
+    sound.push(c);
     const input = canonicalJson(c.args);
     const earlier = firstWithInput.get(input);
     if (earlier) issue(label, `repeats the input of ${earlier}`);
@@ -339,7 +364,7 @@ function checkCases(p: ProblemSeed, issue: Report): void {
   }
 
   // A missing `expected` (reported above) is left out by JSON.stringify.
-  const serialized = JSON.stringify(cases.map(({ c }) => ({ args: c.args, expected: c.expected })));
+  const serialized = JSON.stringify(sound.map((c) => ({ args: c.args, expected: c.expected })));
   const bytes = Buffer.byteLength(serialized, 'utf8');
   if (bytes > PROBLEM_CASES_MAX_BYTES) {
     issue('battery', `examples and battery serialize to ${bytes} bytes, above the limit of ${PROBLEM_CASES_MAX_BYTES}`);
