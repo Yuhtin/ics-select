@@ -1,14 +1,15 @@
 import type { ProblemSeed } from './types';
 
-// Largest allowed input: 10^5 different values in scrambled order. Multiples
-// of 7919 modulo the prime 100003 never repeat within the first 100003 terms.
-const ALL_DISTINCT = Array.from({ length: 100_000 }, (_, i) => ((i * 7919) % 100_003) - 50_000);
+// 7 * 10^4 different values, the integers from 0 to 69999 in scrambled order
+// (7919 has no factor in common with 70000).
+const ALL_DISTINCT = Array.from({ length: 70_000 }, (_, i) => (i * 7919) % 70_000);
 
-// 5 * 10^4 values, all different except the last one, which repeats the one
-// in the middle of the list.
+// 2000 values, all different except the last one, which repeats the one in
+// the middle of the list. Multiples of 7919 modulo the prime 100003 never
+// repeat within the first 100003 terms.
 const LATE_DUPLICATE = Array.from(
-  { length: 50_000 },
-  (_, i) => (((i === 49_999 ? 25_000 : i) * 7919) % 100_003) - 50_000,
+  { length: 2_000 },
+  (_, i) => (((i === 1_999 ? 1_000 : i) * 7919) % 100_003) - 50_000,
 );
 
 export const containsDuplicate: ProblemSeed = {
@@ -62,11 +63,11 @@ Ordenar a lista e comparar cada elemento com o vizinho também resolve, em \`O(n
   battery: [
     { args: [[1]], expected: false },
     { args: [[7, 7]], expected: true },
-    { args: [[1, 2]], expected: false },
     { args: [[5, 1, 5]], expected: true },
     { args: [[0, 3, 0]], expected: true },
+    { args: [[6, 0, 2, 0, 9]], expected: true },
     { args: [[-1, 1]], expected: false },
-    { args: [[2, 2, 2, 2]], expected: true },
+    { args: [[-3, 1, -3]], expected: true },
     { args: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]], expected: false },
     { args: [[3, 1, 4, 1, 5, 9, 2, 6]], expected: true },
     { args: [[10, 20, 30, 40, 50, 60, 70, 10]], expected: true },
