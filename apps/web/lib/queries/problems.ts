@@ -1,5 +1,5 @@
 'use client';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type {
   ComparisonMode,
   JsonValue,
@@ -28,11 +28,13 @@ export type ProblemDto = {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
   sourceUrl: string | null;
   examples: { args: JsonValue[]; expected: JsonValue }[];
+  /** Seconds the signed-in member has spent active on the problem. */
+  activeSeconds?: number;
 };
 
 export function useProblem(slug: string) {
   return useQuery({
-    queryKey: ['problems', slug],
+    queryKey: problemKeys.detail(slug),
     queryFn: () => apiFetch<ProblemDto>(`/problems/${encodeURIComponent(slug)}`),
     enabled: !!slug,
     retry: false,
@@ -88,6 +90,7 @@ const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
   list: ['problem-list'] as const,
+  detail: (slug: string) => ['problems', slug] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
@@ -148,4 +151,28 @@ export function useProblemProgress(slug: string, enabled = true) {
 /** The official solution. For a member who has not solved the problem, the API records this view. */
 export function fetchProblemSolution(slug: string) {
   return apiFetch<ProblemSolutionDto>(`${path(slug)}/solution`, { method: 'POST' });
+}
+
+/**
+ * A pulse of the member's active time on the problem. `final` marks the one
+ * sent as the page is left: the browser completes that request after the page
+ * is gone.
+ */
+export function sendProblemActivity(slug: string, seconds: number, final = false) {
+  return apiFetch<void>(`${path(slug)}/activity`, {
+    method: 'POST',
+    body: JSON.stringify({ seconds }),
+    keepalive: final,
+  });
+}
+
+/**
+ * Adds the seconds of a delivered pulse to the loaded problem, so the page
+ * shows the time the API now holds. Only that problem's own entry changes; a
+ * problem that is not loaded is left alone, and its next load brings the time.
+ */
+export function addDeliveredActivity(queryClient: QueryClient, slug: string, seconds: number): void {
+  queryClient.setQueryData<ProblemDto>(problemKeys.detail(slug), (problem) =>
+    problem ? { ...problem, activeSeconds: (problem.activeSeconds ?? 0) + seconds } : problem,
+  );
 }

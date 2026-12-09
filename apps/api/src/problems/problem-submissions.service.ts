@@ -22,7 +22,7 @@ import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { RATE_LIMITED_CODE } from '../common/throttle/user-throttler.guard.js';
 import { batteryHash } from './battery-hash.js';
-import { isMissingUser, lockProgress, syncFirstSolved } from './problem-progress.service.js';
+import { isMissingUser, lockProgress, recordFirstSolve, syncFirstSolved } from './problem-progress.service.js';
 
 export interface ProblemBatteryDto {
   /** Fingerprint of these cases; a Submit sends it back with its result. */
@@ -96,7 +96,8 @@ const toSummary = (r: SummaryRow): SubmissionSummary => ({
  * Submissions are a record of practice. The reported result is checked for
  * shape and for agreement with the problem's battery, then stored as reported
  * with `verified = false`. The first accepted one sets the member's first-solved
- * time for the problem; nothing here feeds ranking.
+ * time for the problem and the active time they had spent on it by then;
+ * nothing here feeds ranking.
  */
 @Injectable()
 export class ProblemSubmissionsService {
@@ -152,7 +153,11 @@ export class ProblemSubmissionsService {
       // The submission and the first-solved time it may set are stored together.
       row = await this.prisma.$transaction(async (tx) => {
         // An accepted submission holds the member's progress row before it is stored.
-        if (input.verdict === 'ACCEPTED') await lockProgress(tx, user.sub, problem.id);
+        const accepted = input.verdict === 'ACCEPTED';
+        if (accepted) await lockProgress(tx, user.sub, problem.id);
+        // Whether the member had an accepted submission before this one; a row
+        // without its first-solved time takes that earlier submission's time.
+        const solvedBefore = accepted && (await syncFirstSolved(tx, user.sub, problem.id));
         const created = await tx.problemSubmission.create({
           data: {
             userId: user.sub,
@@ -171,7 +176,8 @@ export class ProblemSubmissionsService {
           },
           select: DETAIL_SELECT,
         });
-        if (created.verdict === 'ACCEPTED') await syncFirstSolved(tx, user.sub, problem.id);
+        // The first accepted one sets the first-solved time and the active time up to it.
+        if (accepted && !solvedBefore) await recordFirstSolve(tx, user.sub, problem.id, created.id);
         return created;
       });
     } catch (err) {

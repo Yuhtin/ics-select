@@ -56,6 +56,7 @@ describe('MeService', () => {
     const progress = {
       problem: { slug: 'two-sum', title: 'Two Sum' }, firstOpenedAt: new Date('2026-12-01T10:00:00Z'),
       solutionViewedAt: new Date('2026-12-01T10:20:00Z'), firstSolvedAt: null,
+      activeSeconds: 1085, activeSecondsAtFirstSolve: null, lastActiveAt: new Date('2026-12-01T10:40:00Z'),
     };
     prisma.problemProgress.findMany.mockResolvedValue([progress]);
     const result = await new MeService(prisma as any).exportForUser('u-1');
@@ -64,6 +65,7 @@ describe('MeService', () => {
     expect(query.where).toEqual({ userId: 'u-1' });
     expect(query.select).toEqual({
       problem: { select: { slug: true, title: true } }, firstOpenedAt: true, solutionViewedAt: true, firstSolvedAt: true,
+      activeSeconds: true, activeSecondsAtFirstSolve: true, lastActiveAt: true,
     });
   });
 

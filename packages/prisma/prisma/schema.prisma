@@ -702,16 +702,22 @@ model ProblemSubmission {
 
 // A member's progress on one problem: when it was first opened, when the
 // official solution was opened before solving (null if never), and when the
-// first accepted submission was stored (null if never).
+// first accepted submission was stored (null if never). Also the time the
+// member spent active on the problem: the total in seconds, the total at the
+// moment of the first accepted submission (null when it was not measured), and
+// the instant up to which activity has been counted.
 model ProblemProgress {
-  id               String    @id @default(cuid())
-  userId           String
-  problemId        String
-  firstOpenedAt    DateTime  @default(now())
-  solutionViewedAt DateTime?
-  firstSolvedAt    DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                        String    @id @default(cuid())
+  userId                    String
+  problemId                 String
+  firstOpenedAt             DateTime  @default(now())
+  solutionViewedAt          DateTime?
+  firstSolvedAt             DateTime?
+  activeSeconds             Int       @default(0)
+  activeSecondsAtFirstSolve Int?
+  lastActiveAt              DateTime?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   problem Problem @relation(fields: [problemId], references: [id], onDelete: Restrict)

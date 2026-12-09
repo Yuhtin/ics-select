@@ -26,11 +26,13 @@ export interface ProblemDto {
   difficulty: 'EASY' | 'MEDIUM' | 'HARD' | null;
   sourceUrl: string | null;
   examples: { args: JsonValue[]; expected: JsonValue }[];
+  /** Seconds the caller has spent active on the problem. */
+  activeSeconds: number;
 }
 
-// The problem page needs the statement, the signature, the hints and the
-// example cases; the query selects exactly that.
-const SELECT = {
+// The problem page needs the statement, the signature, the hints, the example
+// cases and the caller's own active time; the query selects exactly that.
+const select = (userId: string) => ({
   slug: true,
   title: true,
   statement: true,
@@ -47,7 +49,8 @@ const SELECT = {
     orderBy: { order: 'asc' as const },
     select: { args: true, expected: true },
   },
-};
+  progress: { where: { userId }, select: { activeSeconds: true } },
+});
 
 /** Where the member stands on a problem, from their own submissions. */
 export type ProblemStatus = 'SOLVED' | 'ATTEMPTED' | 'NOT_STARTED';
@@ -131,8 +134,9 @@ export class ProblemsService {
     }));
   }
 
-  async getBySlug(slug: string): Promise<ProblemDto> {
-    const p = await this.prisma.problem.findUnique({ where: { slug }, select: SELECT });
+  /** The problem as its page shows it, with the active time of `userId` on it. */
+  async getBySlug(slug: string, userId: string): Promise<ProblemDto> {
+    const p = await this.prisma.problem.findUnique({ where: { slug }, select: select(userId) });
     if (!p) throw new NotFoundException('problem not found');
     return {
       slug: p.slug,
@@ -150,6 +154,7 @@ export class ProblemsService {
       difficulty: p.libraryItem?.difficulty ?? null,
       sourceUrl: p.libraryItem?.url ?? null,
       examples: p.testCases.map((c) => ({ args: c.args as JsonValue[], expected: c.expected as JsonValue })),
+      activeSeconds: p.progress[0]?.activeSeconds ?? 0,
     };
   }
 }

@@ -32,6 +32,7 @@ import { useAuth } from '../../lib/auth/auth-context';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { invalidatePlanQueries } from '../../lib/problems/plan-link';
 import { solvedLabel } from '../../lib/problems/progress';
+import { useProblemActivity } from '../../lib/problems/use-problem-activity';
 import { useProblemDraft, type DraftStatus } from '../../lib/problems/use-problem-draft';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -39,6 +40,7 @@ import { StudioPageHeader } from '../member/studio-page-header';
 import { PlanItemOutcomeNote } from './plan-item-link';
 import { ProblemSolution } from './problem-solution';
 import { ProblemStatement } from './problem-statement';
+import { ProblemTime } from './problem-time';
 import { RunResults } from './run-results';
 import { SubmissionHistory } from './submission-history';
 import { SubmissionResult, type SubmissionResultData } from './submission-result';
@@ -216,6 +218,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const history = useSubmissions(problem.slug);
   // Loading the page records the member's first open of the problem, where it can be attempted.
   const progress = useProblemProgress(problem.slug, hasEditor);
+  // The member's active time on the problem is counted where it can be attempted, for a known member.
+  const activeTime = useProblemActivity({ slug: problem.slug, enabled: hasEditor && memberId !== null });
   const busy = activity !== null;
 
   useEffect(() => {
@@ -346,6 +350,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     setRunError(null);
     setOpenError(null);
     try {
+      // The time counted so far reaches the API before a result that may be the first accepted one.
+      await activeTime.flush();
       await judgeAndStore(code.current, false);
     } catch (err) {
       fail(err, 'Could not submit your code.');
@@ -649,6 +655,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             openError={openError}
             solved={solvedLabel(progress.data)}
           />
+          <ProblemTime seconds={problem.activeSeconds ?? 0} />
         </div>
         )}
       </div>

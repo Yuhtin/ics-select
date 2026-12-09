@@ -29,6 +29,7 @@ const toDto = (r: ProgressRow): ProblemProgressDto => ({
 /** The part of the Prisma client the progress writes use: the client itself or a transaction. */
 type ProgressStore = Pick<PrismaService, 'problemProgress' | 'problemSubmission'>;
 type ProgressTransaction = ProgressStore & Pick<PrismaService, '$queryRaw'>;
+type FirstSolveTransaction = Pick<PrismaService, '$executeRaw'>;
 
 /** Creates the member's progress row for the problem when there is none; an existing row is left as it is. */
 async function ensureProgress(db: ProgressStore, userId: string, problemId: string): Promise<void> {
@@ -64,6 +65,33 @@ export async function syncFirstSolved(db: ProgressStore, userId: string, problem
     data: { firstSolvedAt: earliest.createdAt },
   });
   return true;
+}
+
+/**
+ * Records the member's first accepted submission on the problem: the row takes
+ * the submission's time as its first-solved time and, in the same statement,
+ * the active seconds counted so far as its time at first solve. A row no pulse
+ * has reached has no measured time, so its time at first solve stays null. A
+ * row that already has a first-solved time is left as it is, so both values
+ * are written once. Called with the member's progress row held.
+ */
+export async function recordFirstSolve(
+  tx: FirstSolveTransaction,
+  userId: string,
+  problemId: string,
+  submissionId: string,
+): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE "ProblemProgress"
+    SET "firstSolvedAt" = s."createdAt",
+        "activeSecondsAtFirstSolve" =
+          CASE WHEN "ProblemProgress"."lastActiveAt" IS NULL THEN NULL ELSE "ProblemProgress"."activeSeconds" END,
+        "updatedAt" = (clock_timestamp() AT TIME ZONE 'UTC')
+    FROM "ProblemSubmission" s
+    WHERE s."id" = ${submissionId}
+      AND "ProblemProgress"."userId" = ${userId}
+      AND "ProblemProgress"."problemId" = ${problemId}
+      AND "ProblemProgress"."firstSolvedAt" IS NULL`;
 }
 
 /** True for the database error raised when the row's user no longer exists. */
