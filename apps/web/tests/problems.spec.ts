@@ -1077,7 +1077,7 @@ test.describe('Editor comfort', () => {
     await mockProblemPage(page);
     await page.goto('/me/problems/two-sum');
     await expect(editor(page)).toContainText('# Write your solution here');
-    await expect(draftStatus(page)).toHaveCount(0);
+    await expect(draftStatus(page)).toHaveText('');
 
     await editor(page).fill(DRAFT);
     await page.reload();
@@ -1133,7 +1133,9 @@ test.describe('Editor comfort', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Reset code' }).click();
     await expect(editor(page)).toContainText('# Write your solution here');
     await expect(editor(page)).not.toContainText('"my draft"');
-    await expect(draftStatus(page)).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(editor(page)).toBeFocused();
+    await expect(draftStatus(page)).toHaveText('');
     await expect(resetButton(page)).toBeDisabled();
     expect(await draftEntries(page)).toEqual([]);
 
@@ -1152,7 +1154,7 @@ test.describe('Editor comfort', () => {
     await page.reload();
     await expect(editor(page)).toContainText('# Write your solution here');
     await expect(editor(page)).not.toContainText('"my draft"');
-    await expect(draftStatus(page)).toHaveCount(0);
+    await expect(draftStatus(page)).toHaveText('');
     await editor(page).fill('def two_sum(nums, target):\n    return "theirs"');
     await expect(draftStatus(page)).toHaveText('Draft saved');
 
@@ -1175,6 +1177,130 @@ test.describe('Editor comfort', () => {
     await expect(editor(page)).not.toContainText('# Write your solution here');
   });
 
+  test('Reset after opening a past submission leaves no submission shown as open', async ({ page }) => {
+    await mockProblemPage(page, { submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await historyRows(page).first().click();
+    await expect(historyRows(page).first()).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByText('Showing a past submission.')).toBeVisible();
+
+    await resetButton(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Reset code' }).click();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(page.getByText('Showing a past submission.')).toHaveCount(0);
+    await expect(verdict(page)).toHaveCount(0);
+    await expect(page.locator('[data-testid="submission-row"][aria-current="true"]')).toHaveCount(0);
+    await expect(historyRows(page)).toHaveCount(1);
+  });
+
+  test('the draft status is a status region, and code that is too long is said so', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await expect(draftStatus(page)).toHaveAttribute('role', 'status');
+    await expect(draftStatus(page)).toHaveText('');
+
+    await editor(page).fill(DRAFT);
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+    await editor(page).fill(`${DRAFT}\n# ${'x'.repeat(50_000)}`);
+    await expect(draftStatus(page)).toHaveText('Draft not saved: code is too long');
+
+    // The last code that fitted is what comes back.
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+  });
+
+  test('a draft written against an earlier starter code says so until dismissed', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('planted')) return;
+      sessionStorage.setItem('planted', '1');
+      localStorage.setItem(
+        'ics:problem-draft:v1:me-1:two-sum:python',
+        JSON.stringify({ code: 'def two_sum(nums, target):\n    return "old draft"', at: 1, starter: 'earlier' }),
+      );
+    });
+    const note = page.getByTestId('stale-starter');
+    await page.goto('/me/problems/two-sum');
+    await expect(editor(page)).toContainText('"old draft"');
+    await expect(note).toHaveText('The starter code for this problem has changed since this draft. Reset to see the new one.');
+
+    // Editing the draft does not make the note go away.
+    await editor(page).fill(DRAFT);
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(note).toBeVisible();
+
+    await note.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(note).toHaveCount(0);
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(note).toHaveCount(0);
+  });
+
+  test('Reset removes the note about the starter code', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('planted')) return;
+      sessionStorage.setItem('planted', '1');
+      localStorage.setItem(
+        'ics:problem-draft:v1:me-1:two-sum:python',
+        JSON.stringify({ code: 'def two_sum(nums, target):\n    return "old draft"', at: 1, starter: 'earlier' }),
+      );
+    });
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('stale-starter')).toBeVisible();
+    await resetButton(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Reset code' }).click();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(page.getByTestId('stale-starter')).toHaveCount(0);
+  });
+
+  test('the editor is not shown until the member is known, and then opens with their draft', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'ics:problem-draft:v1:me-1:two-sum:python',
+        JSON.stringify({ code: 'def two_sum(nums, target):\n    return "kept"', at: 1 }),
+      );
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`${API_BASE}/me`, async (route) => {
+      await held;
+      await route.fulfill({ json: member });
+    });
+    await page.goto('/me/problems/two-sum');
+    const problemLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/problems/two-sum');
+    await problemLoaded.catch(() => undefined);
+    await expect(page.getByRole('status').filter({ hasText: 'Loading…' })).toHaveCount(1);
+    await expect(page.getByTestId('code-editor')).toHaveCount(0);
+
+    release();
+    await expect(editor(page)).toContainText('"kept"');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+  });
+
+  test('a member that could not be loaded is reported and can be retried', async ({ page }) => {
+    await mockProblemPage(page);
+    let failing = true;
+    await page.route(`${API_BASE}/me`, (route) =>
+      failing
+        ? route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'boom' } } })
+        : route.fulfill({ json: member }),
+    );
+    await page.goto('/me/problems/two-sum');
+    const alert = page.getByRole('alert').filter({ hasText: 'Could not load your account.' });
+    await expect(alert).toBeVisible();
+    await expect(page.getByTestId('code-editor')).toHaveCount(0);
+
+    failing = false;
+    await alert.getByRole('button', { name: 'Try again' }).click();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await editor(page).fill(DRAFT);
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+  });
+
   test('the editor keeps working when the browser refuses to store the draft', async ({ page }) => {
     await mockProblemPage(page);
     await page.addInitScript(() => {
@@ -1187,7 +1313,7 @@ test.describe('Editor comfort', () => {
     await page.goto('/me/problems/two-sum');
     await runCode(page, CORRECT);
     await expect(results(page)).toHaveCount(3);
-    await expect(draftStatus(page)).toHaveText('Draft not saved');
+    await expect(draftStatus(page)).toHaveText('Draft not saved: this browser could not store it');
     expect(errors).toEqual([]);
   });
 
