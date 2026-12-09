@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { SUBMISSION_CODE_MAX_LENGTH } from '@ics-select/shared';
-import { ProblemsController } from './problems.controller';
+import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard';
+import { ProblemsController, SUBMIT_RATE_LIMIT } from './problems.controller';
 
 const member = { sub: 'm1', role: 'MEMBER' } as any;
 const accepted = {
@@ -53,6 +54,11 @@ describe('ProblemsController', () => {
     ['code above the limit', { ...accepted, code: 'x'.repeat(SUBMISSION_CODE_MAX_LENGTH + 1) }],
     ['an unknown language', { ...accepted, language: 'ruby' }],
     ['an extra field', { ...accepted, verified: true }],
+    ['code with U+0000', { ...accepted, code: 'x = "\u0000"' }],
+    ['code with an unpaired surrogate', { ...accepted, code: 'x = "\ud800"' }],
+    ['a message with U+0000', { ...constraint, failedCase: { ...constraint.failedCase, error: 'a\u0000' } }],
+    ['an output with an unpaired surrogate', { ...wrong, failedCase: { ...wrong.failedCase, actual: ['\udc00'] } }],
+    ['an output key with U+0000', { ...wrong, failedCase: { ...wrong.failedCase, actual: { 'k\u0000': 1 } } }],
     ['an empty body', undefined],
   ])('rejects %s with 400', (_label, body) => {
     expect(() => ctrl.submit(member, 'two-sum', body)).toThrow(BadRequestException);
@@ -61,6 +67,17 @@ describe('ProblemsController', () => {
 
   it('names the offending field in the 400 message', () => {
     expect(() => ctrl.submit(member, 'two-sum', { ...accepted, verdict: 'PASSED' })).toThrow(/invalid body — verdict:/);
+  });
+
+  it('limits Submit per member with the user throttler', () => {
+    const guards = Reflect.getMetadata('__guards__', ProblemsController.prototype.submit);
+    expect(guards).toEqual([UserThrottlerGuard]);
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', ProblemsController.prototype.submit)).toBe(SUBMIT_RATE_LIMIT.limit);
+    expect(Reflect.getMetadata('THROTTLER:TTLdefault', ProblemsController.prototype.submit)).toBe(SUBMIT_RATE_LIMIT.ttl);
+    expect(SUBMIT_RATE_LIMIT.limit / (SUBMIT_RATE_LIMIT.ttl / 60_000)).toBeGreaterThanOrEqual(20);
+    for (const read of ['get', 'battery', 'listSubmissions', 'getSubmission'] as const) {
+      expect(Reflect.getMetadata('__guards__', ProblemsController.prototype[read])).toBeUndefined();
+    }
   });
 
   it('lists the caller’s submissions by default', () => {

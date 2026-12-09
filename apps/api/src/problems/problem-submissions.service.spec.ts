@@ -1,5 +1,6 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { BATTERY_MISMATCH_CODE, SUBMISSION_CASE_DISPLAY_BOUNDS } from '@ics-select/shared';
 import { ProblemSubmissionsService, SUBMISSION_HISTORY_LIMIT } from './problem-submissions.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 
@@ -15,16 +16,15 @@ const CASES = [
 ];
 const CODE = 'def two_sum(nums, target):\n    return [0, 1]\n';
 const accepted = { language: 'python', code: CODE, verdict: 'ACCEPTED', passed: 3, total: 3, failedCase: null, elapsedMs: 9 } as any;
-const wrong = {
-  ...accepted, verdict: 'WRONG_ANSWER', passed: 1,
-  failedCase: { index: 1, actual: [0, 1], actualOmitted: false, error: null },
-} as any;
+const reported = { index: 1, actual: [0, 1], actualOmitted: false, error: null };
+const wrong = { ...accepted, verdict: 'WRONG_ANSWER', passed: 1, failedCase: reported } as any;
 
 const row = (o: any = {}) => ({
-  id: 's1', userId: 'm1', language: 'python', code: CODE, verdict: 'ACCEPTED', passedCases: 3, totalCases: 3,
-  failedCase: null, elapsedMs: 9, evaluatedBy: 'BROWSER', verified: false, createdAt: NOW,
+  id: 's1', userId: 'm1', problemId: 'p1', language: 'python', code: CODE, verdict: 'ACCEPTED', passedCases: 3,
+  totalCases: 3, failedCase: null, elapsedMs: 9, evaluatedBy: 'BROWSER', verified: false, createdAt: NOW,
   problem: { slug: 'two-sum' }, ...o,
 });
+const failedRow = (o: any = {}) => row({ verdict: 'WRONG_ANSWER', passedCases: 1, failedCase: reported, ...o });
 
 describe('ProblemSubmissionsService', () => {
   let svc: ProblemSubmissionsService;
@@ -32,7 +32,9 @@ describe('ProblemSubmissionsService', () => {
 
   beforeEach(async () => {
     prisma = {
-      problem: { findUnique: jest.fn().mockResolvedValue({ id: 'p1', testCases: CASES }) },
+      problem: { findUnique: jest.fn().mockResolvedValue({ id: 'p1', _count: { testCases: 3 }, testCases: CASES }) },
+      // Mirrors the query: the cases of a problem in order, from a position.
+      problemTestCase: { findMany: jest.fn(async ({ skip, take }: any) => CASES.slice(skip, skip + take)) },
       problemSubmission: {
         create: jest.fn(async ({ data }: any) => row({ ...data, failedCase: data.failedCase ?? null })),
         findMany: jest.fn().mockResolvedValue([]),
@@ -75,15 +77,32 @@ describe('ProblemSubmissionsService', () => {
       });
     });
 
-    it('stores the failing case with the input and expected output taken from the battery', async () => {
-      const dto = await svc.create(member, 'two-sum', wrong);
-      const failedCase = {
-        index: 1, args: [[3, 2, 4], 6], expected: [1, 2], actual: [0, 1], actualOmitted: false, error: null,
-      };
+    it('always stores the caller as the owner and the result as unverified', async () => {
+      await svc.create(other, 'two-sum', { ...accepted, userId: 'm1', verified: true, evaluatedBy: 'SERVER' });
       expect(prisma.problemSubmission.create.mock.calls[0][0].data).toMatchObject({
-        verdict: 'WRONG_ANSWER', passedCases: 1, totalCases: 3, failedCase,
+        userId: 'm2', verified: false, evaluatedBy: 'BROWSER',
       });
-      expect(dto.failedCase).toEqual(failedCase);
+    });
+
+    it('stores only the position and what the code produced for the failing case', async () => {
+      await svc.create(member, 'two-sum', wrong);
+      expect(prisma.problemSubmission.create.mock.calls[0][0].data).toMatchObject({
+        verdict: 'WRONG_ANSWER', passedCases: 1, totalCases: 3, failedCase: reported,
+      });
+    });
+
+    it('answers with the failing case joined to its input and expected output from the battery', async () => {
+      const dto = await svc.create(member, 'two-sum', wrong);
+      expect(dto.failedCase).toEqual({ ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false });
+      expect(prisma.problemTestCase.findMany.mock.calls[0][0]).toMatchObject({
+        where: { problemId: 'p1' }, orderBy: { order: 'asc' }, skip: 1, take: 1,
+      });
+    });
+
+    it('does not load the battery to store a submission', async () => {
+      await svc.create(member, 'two-sum', accepted);
+      expect(prisma.problem.findUnique.mock.calls[0][0].select).toEqual({ id: true, _count: { select: { testCases: true } } });
+      expect(prisma.problemTestCase.findMany).not.toHaveBeenCalled();
     });
 
     it('throws 404 for an unknown slug and stores nothing', async () => {
@@ -92,27 +111,34 @@ describe('ProblemSubmissionsService', () => {
       expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
     });
 
-    it.each([2, 4])('rejects a total of %i when the problem has 3 cases', async (total) => {
-      await expect(svc.create(member, 'two-sum', { ...accepted, passed: total, total })).rejects.toBeInstanceOf(
-        BadRequestException,
+    it.each([2, 4])('rejects a total of %i when the problem has 3 cases, naming the mismatch', async (total) => {
+      const attempt = svc.create(member, 'two-sum', { ...accepted, passed: total, total });
+      await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+      const error = await attempt.catch((e) => e.getResponse().error);
+      expect(error).toMatchObject({ code: BATTERY_MISMATCH_CODE, details: { total: 3 } });
+      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 401 when the caller’s account no longer exists', async () => {
+      prisma.problemSubmission.create.mockRejectedValue(
+        Object.assign(new Error('Foreign key constraint failed'), {
+          code: 'P2003', meta: { field_name: 'ProblemSubmission_userId_fkey (index)' },
+        }),
       );
-      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+      await expect(svc.create(member, 'two-sum', accepted)).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('rejects a failing case index outside the battery', async () => {
-      const input = { ...wrong, failedCase: { ...wrong.failedCase, index: 7 } };
-      await expect(svc.create(member, 'two-sum', input)).rejects.toBeInstanceOf(BadRequestException);
-      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
-    });
-
-    it('touches only the problem and submission tables', async () => {
-      await svc.create(member, 'two-sum', accepted);
-      expect(Object.keys(prisma)).toEqual(['problem', 'problemSubmission']);
+    it('lets other database errors through', async () => {
+      const problemGone = Object.assign(new Error('Foreign key constraint failed'), {
+        code: 'P2003', meta: { field_name: 'ProblemSubmission_problemId_fkey (index)' },
+      });
+      prisma.problemSubmission.create.mockRejectedValue(problemGone);
+      await expect(svc.create(member, 'two-sum', accepted)).rejects.toBe(problemGone);
     });
   });
 
   describe('list', () => {
-    it('returns the caller’s submissions for the problem, newest first', async () => {
+    it('returns the caller’s submissions for the problem, newest first, without code', async () => {
       prisma.problemSubmission.findMany.mockResolvedValue([
         row({ id: 's2', verdict: 'WRONG_ANSWER', passedCases: 1 }),
         row({ id: 's1' }),
@@ -156,24 +182,44 @@ describe('ProblemSubmissionsService', () => {
       expect(prisma.problemSubmission.findUnique.mock.calls[0][0].where).toEqual({ id: 's1' });
     });
 
-    it('does not expose the owner id or the problem relation', async () => {
+    it('does not expose the owner id, the problem id or the problem relation', async () => {
       const dto = await svc.get(member, 'two-sum', 's1');
       expect(Object.keys(dto).sort()).toEqual([
         'code', 'createdAt', 'elapsedMs', 'evaluatedBy', 'failedCase', 'id', 'language', 'passed', 'total', 'verdict', 'verified',
       ]);
     });
 
-    it('forbids another member', async () => {
-      await expect(svc.get(other, 'two-sum', 's1')).rejects.toBeInstanceOf(ForbiddenException);
+    it('resolves the failing case from the battery when it is read', async () => {
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow());
+      const dto = await svc.get(member, 'two-sum', 's1');
+      expect(dto.failedCase).toEqual({ ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false });
+    });
+
+    it('omits a case above the display bound and says so', async () => {
+      const big = Array.from({ length: SUBMISSION_CASE_DISPLAY_BOUNDS.maxSize }, (_, i) => i);
+      prisma.problemTestCase.findMany.mockResolvedValue([{ args: [big], expected: big }]);
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow());
+      const dto = await svc.get(member, 'two-sum', 's1');
+      expect(dto.failedCase).toEqual({ ...reported, args: null, expected: null, caseOmitted: true });
+      expect(JSON.stringify(dto).length).toBeLessThan(1_000);
+    });
+
+    it('omits the case when the battery no longer has that position', async () => {
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow({ failedCase: { ...reported, index: 9 } }));
+      const dto = await svc.get(member, 'two-sum', 's1');
+      expect(dto.failedCase).toMatchObject({ index: 9, args: null, expected: null, caseOmitted: true });
+    });
+
+    it('answers another member with the same 404 as an unknown id', async () => {
+      const asOther = await svc.get(other, 'two-sum', 's1').catch((e) => e);
+      prisma.problemSubmission.findUnique.mockResolvedValue(null);
+      const unknown = await svc.get(other, 'two-sum', 'nope').catch((e) => e);
+      expect(asOther).toBeInstanceOf(NotFoundException);
+      expect(asOther.getResponse()).toEqual(unknown.getResponse());
     });
 
     it('lets an admin read any submission', async () => {
       await expect(svc.get(admin, 'two-sum', 's1')).resolves.toMatchObject({ id: 's1' });
-    });
-
-    it('throws 404 for an unknown id', async () => {
-      prisma.problemSubmission.findUnique.mockResolvedValue(null);
-      await expect(svc.get(member, 'two-sum', 'nope')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('throws 404 when the submission belongs to another problem', async () => {

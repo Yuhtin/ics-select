@@ -1,11 +1,19 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import type {
-  JsonValue,
-  ProblemLanguage,
-  SubmissionDetail,
-  SubmissionFailedCase,
-  SubmissionInput,
-  SubmissionSummary,
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+  ForbiddenException,
+} from '@nestjs/common';
+import {
+  BATTERY_MISMATCH_CODE,
+  describeFailedCase,
+  type JsonValue,
+  type ProblemLanguage,
+  type StoredFailedCase,
+  type SubmissionDetail,
+  type SubmissionInput,
+  type SubmissionSummary,
 } from '@ics-select/shared';
 import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
@@ -30,6 +38,7 @@ const SUMMARY_SELECT = {
 const DETAIL_SELECT = {
   ...SUMMARY_SELECT,
   userId: true,
+  problemId: true,
   code: true,
   failedCase: true,
   evaluatedBy: true,
@@ -46,6 +55,7 @@ type SummaryRow = {
   createdAt: Date;
 };
 type DetailRow = SummaryRow & {
+  problemId: string;
   code: string;
   failedCase: unknown;
   evaluatedBy: SubmissionDetail['evaluatedBy'];
@@ -62,13 +72,12 @@ const toSummary = (r: SummaryRow): SubmissionSummary => ({
   createdAt: r.createdAt.toISOString(),
 });
 
-const toDetail = (r: DetailRow): SubmissionDetail => ({
-  ...toSummary(r),
-  code: r.code,
-  failedCase: (r.failedCase ?? null) as SubmissionFailedCase | null,
-  evaluatedBy: r.evaluatedBy,
-  verified: r.verified,
-});
+/** True for the database error raised when the row's user no longer exists. */
+function isMissingUser(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { code, meta } = err as { code?: unknown; meta?: { field_name?: unknown } };
+  return code === 'P2003' && typeof meta?.field_name === 'string' && meta.field_name.includes('userId');
+}
 
 /**
  * Submissions are a record of practice. The reported result is checked for
@@ -94,48 +103,46 @@ export class ProblemSubmissionsService {
   async create(user: JwtStrategyPayload, slug: string, input: SubmissionInput): Promise<SubmissionDetail> {
     const problem = await this.prisma.problem.findUnique({
       where: { slug },
-      select: { id: true, testCases: { orderBy: { order: 'asc' }, select: { args: true, expected: true } } },
+      select: { id: true, _count: { select: { testCases: true } } },
     });
     if (!problem) throw new NotFoundException('problem not found');
 
-    const cases = problem.testCases;
-    if (input.total !== cases.length) {
-      throw new BadRequestException(`invalid body — total: expected ${cases.length} cases for this problem`);
+    const total = problem._count.testCases;
+    if (input.total !== total) {
+      // The client ran a battery that is not the current one; it reloads the cases and runs again.
+      throw new BadRequestException({
+        error: {
+          code: BATTERY_MISMATCH_CODE,
+          message: `invalid body — total: expected ${total} cases for this problem`,
+          details: { total },
+        },
+      });
     }
 
-    // The case itself comes from the battery; the body contributes only what
-    // the member's code produced.
-    let failedCase: SubmissionFailedCase | undefined;
-    if (input.failedCase) {
-      const failing = cases[input.failedCase.index];
-      if (!failing) throw new BadRequestException('invalid body — failedCase.index: no such case');
-      failedCase = {
-        index: input.failedCase.index,
-        args: failing.args as JsonValue[],
-        expected: failing.expected as JsonValue,
-        actual: input.failedCase.actual,
-        actualOmitted: input.failedCase.actualOmitted,
-        error: input.failedCase.error,
-      };
+    let row: DetailRow;
+    try {
+      row = await this.prisma.problemSubmission.create({
+        data: {
+          userId: user.sub,
+          problemId: problem.id,
+          language: input.language,
+          code: input.code,
+          verdict: input.verdict,
+          passedCases: input.passed,
+          totalCases: input.total,
+          // Only the position and what the code produced; the case itself stays in the battery.
+          failedCase: input.failedCase ?? undefined,
+          elapsedMs: input.elapsedMs,
+          evaluatedBy: 'BROWSER',
+          verified: false,
+        },
+        select: DETAIL_SELECT,
+      });
+    } catch (err) {
+      if (isMissingUser(err)) throw new UnauthorizedException('account not found');
+      throw err;
     }
-
-    const row = await this.prisma.problemSubmission.create({
-      data: {
-        userId: user.sub,
-        problemId: problem.id,
-        language: input.language,
-        code: input.code,
-        verdict: input.verdict,
-        passedCases: input.passed,
-        totalCases: input.total,
-        failedCase: failedCase as object | undefined,
-        elapsedMs: input.elapsedMs,
-        evaluatedBy: 'BROWSER',
-        verified: false,
-      },
-      select: DETAIL_SELECT,
-    });
-    return toDetail(row);
+    return this.toDetail(row);
   }
 
   /** A member's submissions for the problem, newest first. Members list their own; an admin may name a member. */
@@ -155,13 +162,37 @@ export class ProblemSubmissionsService {
     return rows.map(toSummary);
   }
 
+  /** One submission with its code. Anyone but its owner or an admin gets the same 404 as for an unknown id. */
   async get(user: JwtStrategyPayload, slug: string, id: string): Promise<SubmissionDetail> {
     const row = await this.prisma.problemSubmission.findUnique({
       where: { id },
       select: { ...DETAIL_SELECT, problem: { select: { slug: true } } },
     });
-    if (!row || row.problem.slug !== slug) throw new NotFoundException('submission not found');
-    if (user.role !== 'ADMIN' && row.userId !== user.sub) throw new ForbiddenException('not your submission');
-    return toDetail(row);
+    const readable = row && row.problem.slug === slug && (user.role === 'ADMIN' || row.userId === user.sub);
+    if (!readable) throw new NotFoundException('submission not found');
+    return this.toDetail(row);
+  }
+
+  private async toDetail(r: DetailRow): Promise<SubmissionDetail> {
+    const stored = (r.failedCase ?? null) as StoredFailedCase | null;
+    return {
+      ...toSummary(r),
+      code: r.code,
+      failedCase: stored && describeFailedCase(stored, await this.caseAt(r.problemId, stored.index)),
+      evaluatedBy: r.evaluatedBy,
+      verified: r.verified,
+    };
+  }
+
+  /** The battery case at a position, counted in the order Submit runs them. */
+  private async caseAt(problemId: string, index: number) {
+    const [found] = await this.prisma.problemTestCase.findMany({
+      where: { problemId },
+      orderBy: { order: 'asc' },
+      skip: index,
+      take: 1,
+      select: { args: true, expected: true },
+    });
+    return found ? { args: found.args as JsonValue[], expected: found.expected as JsonValue } : null;
   }
 }

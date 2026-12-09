@@ -1,7 +1,9 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { SubmissionInputSchema, type SubmissionInput } from '@ics-select/shared';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
+import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard.js';
 import { ProblemSubmissionsService } from './problem-submissions.service.js';
 import { ProblemsService } from './problems.service.js';
 
@@ -14,6 +16,9 @@ function parseSubmission(body: unknown): SubmissionInput {
   }
   return r.data;
 }
+
+/** Submits allowed per member per minute. Far above what solving by hand produces. */
+export const SUBMIT_RATE_LIMIT = { limit: 30, ttl: 60_000 };
 
 @Controller('problems')
 export class ProblemsController {
@@ -33,6 +38,8 @@ export class ProblemsController {
     return this.submissions.getBattery(slug);
   }
 
+  @UseGuards(UserThrottlerGuard)
+  @Throttle({ default: SUBMIT_RATE_LIMIT })
   @Post(':slug/submissions')
   submit(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string, @Body() body: unknown) {
     return this.submissions.create(user, slug, parseSubmission(body));
