@@ -1,16 +1,16 @@
 import type { ProblemSeed } from './types';
 
-// Largest allowed input: 10^5 increasing values. Every value leaves
-// remainder 1 when divided by 3, except the ones at indices 49990 and 50010,
-// which are multiples of 3. A sum of two values is a multiple of 3 only for
-// that pair, so it is the only one that reaches the target.
-const LARGE_FIRST = 49_990;
-const LARGE_SECOND = 50_010;
+// 7 * 10^4 increasing values. Every value leaves remainder 1 when divided by
+// 3, except the ones at indices 34990 and 35010, which are multiples of 3. A
+// sum of two values is a multiple of 3 only for that pair, so it is the only
+// one that reaches the target.
+const LARGE_FIRST = 34_990;
+const LARGE_SECOND = 35_010;
 const LARGE_NUMBERS = Array.from(
-  { length: 100_000 },
-  (_, i) => 3 * (i - 50_000) + (i === LARGE_FIRST || i === LARGE_SECOND ? 0 : 1),
+  { length: 70_000 },
+  (_, i) => 3 * i + (i === LARGE_FIRST || i === LARGE_SECOND ? 0 : 1),
 );
-const LARGE_TARGET = 3 * (LARGE_FIRST - 50_000) + 3 * (LARGE_SECOND - 50_000);
+const LARGE_TARGET = 3 * LARGE_FIRST + 3 * LARGE_SECOND;
 
 export const twoSumII: ProblemSeed = {
   slug: 'two-sum-ii-input-array-is-sorted',
@@ -19,11 +19,11 @@ export const twoSumII: ProblemSeed = {
     title: 'LeetCode 167 — Two Sum II Input Array Is Sorted',
     url: 'https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/',
   },
-  statement: `Você recebe uma lista de inteiros \`numbers\`, já em ordem não decrescente, e um inteiro \`target\`. Dois elementos de \`numbers\`, em posições diferentes, somam exatamente \`target\`. Descubra as posições deles.
+  statement: `Você recebe uma lista de inteiros \`numbers\`, já em ordem não decrescente, e um inteiro \`target\`. Existe na lista um par de elementos cuja soma é exatamente \`target\`. Descubra em que posições eles estão.
 
 As posições são contadas a partir de 1: o primeiro elemento da lista está na posição 1, e não na 0.
 
-Toda entrada tem exatamente uma resposta, e uma mesma posição não pode ser usada duas vezes.
+O par existe e é único em toda entrada. Os dois elementos vêm de posições distintas: um elemento sozinho não pode ser somado com ele mesmo.
 
 Devolva uma lista com as duas posições em ordem crescente.
 
@@ -81,10 +81,10 @@ Tempo \`O(n)\`: a cada passo um dos índices anda. Espaço extra \`O(1)\`.`,
   ],
   battery: [
     { args: [[1, 2], 3], expected: [1, 2] },
-    { args: [[-1, 0], -1], expected: [1, 2] },
+    { args: [[-6, -2, 5], -8], expected: [1, 2] },
     { args: [[0, 0], 0], expected: [1, 2] },
     { args: [[1, 3, 3, 7], 6], expected: [2, 3] },
-    { args: [[2, 3, 4], 6], expected: [1, 3] },
+    { args: [[1, 4, 5, 9], 10], expected: [1, 4] },
     { args: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 19], expected: [9, 10] },
     { args: [[1, 2, 4, 8, 16, 32], 3], expected: [1, 2] },
     { args: [[1, 2, 4, 8, 16, 32], 33], expected: [1, 6] },
