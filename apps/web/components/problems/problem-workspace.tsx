@@ -15,6 +15,7 @@ import {
   toStorableText,
   type JsonValue,
   type Judgement,
+  type SubmissionDetail,
   type SubmissionSummary,
 } from '@ics-select/shared';
 import {
@@ -51,12 +52,15 @@ const DIFFICULTY_LABEL = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' } as con
 const LANGUAGE_LABEL = { python: 'Python 3' } as const;
 // Matches the `lg:` breakpoint of the grid below.
 const EDITOR_LAYOUT_QUERY = '(min-width: 1024px)';
-const subscribeToEditorLayout = (onChange: () => void) => {
-  const query = window.matchMedia(EDITOR_LAYOUT_QUERY);
+// Matches the `md:` breakpoint: from there up the page has the editor, Run and Submit.
+const EDITOR_QUERY = '(min-width: 768px)';
+const subscribeToEditor = (onChange: () => void) => {
+  const query = window.matchMedia(EDITOR_QUERY);
   query.addEventListener('change', onChange);
   return () => query.removeEventListener('change', onChange);
 };
-const readEditorLayout = () => window.matchMedia(EDITOR_LAYOUT_QUERY).matches;
+const readHasEditor = () => window.matchMedia(EDITOR_QUERY).matches;
+const NO_EDITOR = 'The run was stopped because the editor is not available on this screen size.';
 // A problem's battery changes only when its content is seeded again.
 const BATTERY_STALE_MS = 5 * 60_000;
 
@@ -140,7 +144,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const recorded = useRef<string | null>(null);
   const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
-  // Loading the page records the member's first open of the problem.
+  // A phone-sized screen has no editor, Run or Submit: it reads the statement
+  // and the past submissions, and never asks for the interpreter.
+  const hasEditor = useSyncExternalStore(subscribeToEditor, readHasEditor, () => true);
+  // Loading the page records the member's first open of the problem, where it can be attempted.
   const progress = useProblemProgress(problem.slug);
   const busy = activity !== null;
 
@@ -151,20 +158,20 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     };
   }, []);
 
-  // The editor, Run and Submit exist only in the two-column layout; a narrower
-  // screen reads the statement and never asks for the interpreter.
-  const hasEditor = useSyncExternalStore(subscribeToEditorLayout, readEditorLayout, () => true);
+  // The past submission being read where there is no editor.
+  const [reading, setReading] = useState<SubmissionDetail | null>(null);
 
   useEffect(() => {
-    if (!hasEditor) {
+    if (hasEditor) {
+      // Warm up only where the two-column editor layout is shown; elsewhere the
+      // interpreter loads on the first Run.
+      if (window.matchMedia(EDITOR_LAYOUT_QUERY).matches) getCodeRunner().prepare?.();
+    } else {
       // Keeps the code being written for when the editor is shown again.
       setEditorDoc((d) => (d.code === code.current ? d : { ...d, code: code.current }));
-      return;
     }
-    const runner = getCodeRunner();
-    runner.prepare?.();
-    // Leaving the page, or the editor layout, releases the interpreter.
-    return () => runner.dispose?.();
+    // Leaving the page, or a change between the two layouts, releases the interpreter.
+    return () => getCodeRunner().dispose?.();
   }, [hasEditor]);
 
   /**
@@ -174,6 +181,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
    * no verdict.
    */
   const execute = async (source: string, cases: Case[]): Promise<Judgement> => {
+    // A run that was still preparing when the editor went away does not start.
+    if (!readHasEditor()) throw new Error(NO_EDITOR);
     const executions = await getCodeRunner().run({
       code: source,
       language: problem.language,
@@ -233,6 +242,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       setOpenId(stored.id);
       setView({ kind: 'submission', submission: stored, unsaved: null, fromHistory: false });
       await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
+      // The member's status on the problem list follows their submissions.
+      void queryClient.invalidateQueries({ queryKey: problemKeys.list, exact: true });
       // The first accepted submission sets the first-solved time.
       if (stored.verdict === 'ACCEPTED' && !progress.data?.firstSolvedAt) {
         await queryClient.invalidateQueries({ queryKey: problemKeys.progress(problem.slug), exact: true });
@@ -274,6 +285,28 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     }
   };
 
+  const fetchStored = (id: string) =>
+    queryClient.fetchQuery({
+      queryKey: problemKeys.submission(problem.slug, id),
+      queryFn: () => fetchSubmission(problem.slug, id),
+      // A stored submission never changes.
+      staleTime: Infinity,
+    });
+
+  /** Where there is no editor, a past submission is opened to be read: nothing is loaded anywhere. */
+  const readSubmission = async (summary: SubmissionSummary) => {
+    if (busy) return;
+    setActivity('open');
+    setOpenError(null);
+    try {
+      setReading(await fetchStored(summary.id));
+    } catch {
+      setOpenError('Could not open this submission.');
+    } finally {
+      setActivity(null);
+    }
+  };
+
   /** Loads a past submission: its code goes to the editor, its result to the panel. */
   const loadSubmission = async (summary: SubmissionSummary) => {
     if (busy) return;
@@ -281,12 +314,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     setSubmitBlocked(null);
     setOpenError(null);
     try {
-      const submission = await queryClient.fetchQuery({
-        queryKey: problemKeys.submission(problem.slug, summary.id),
-        queryFn: () => fetchSubmission(problem.slug, summary.id),
-        // A stored submission never changes.
-        staleTime: Infinity,
-      });
+      const submission = await fetchStored(summary.id);
       code.current = submission.code;
       recorded.current = submission.code;
       setEditorDoc((d) => ({ code: submission.code, revision: d.revision + 1 }));
@@ -350,7 +378,31 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         </div>
 
         {!hasEditor ? (
-          <ComputerRequired />
+          <div className="min-w-0 space-y-6">
+            <ComputerRequired />
+            {reading && (
+              <section aria-label="Results" aria-live="polite" className="space-y-4">
+                <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Submission</h2>
+                <SubmissionResult problem={problem} submission={reading} />
+                <pre
+                  data-testid="submission-code"
+                  className="overflow-x-auto rounded-card border border-border-token bg-surface p-4 font-mono text-[13px] leading-relaxed text-fg"
+                >
+                  {reading.code}
+                </pre>
+              </section>
+            )}
+            <SubmissionHistory
+              submissions={history.data}
+              isLoading={history.isLoading}
+              isError={history.isError}
+              onRetry={() => history.refetch()}
+              openId={reading?.id ?? null}
+              disabled={busy}
+              onOpen={readSubmission}
+              openError={openError}
+            />
+          </div>
         ) : (
         <div className="min-w-0 space-y-6">
           <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">

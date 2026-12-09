@@ -63,7 +63,7 @@ export type ProblemListItemDto = {
 /** Every problem, with the signed-in member's status on each. */
 export function useProblems() {
   return useQuery({
-    queryKey: ['problem-list'],
+    queryKey: problemKeys.list,
     queryFn: () => apiFetch<ProblemListItemDto[]>('/problems'),
     retry: false,
   });
@@ -75,6 +75,7 @@ export type ProblemBatteryDto = { hash: string; cases: { args: JsonValue[]; expe
 const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 
 export const problemKeys = {
+  list: ['problem-list'] as const,
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
