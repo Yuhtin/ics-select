@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { judge, judgeCase, outputsMatch, parseProblemConstraints, type CaseExecution } from './judge';
+import { findAborted, judge, judgeCase, outputsMatch, parseProblemConstraints, type CaseExecution } from './judge';
 
 const ok = (actual: unknown, o: Partial<CaseExecution> = {}): CaseExecution => ({
   actual: actual as CaseExecution['actual'], stdout: '', error: null, timedOut: false, elapsedMs: 1, ...o,
@@ -381,5 +381,21 @@ describe('parseProblemConstraints', () => {
     [{ forbidden: [rule], immutableParams: [0] }],
   ])('returns null for %j', (value) => {
     expect(parseProblemConstraints(value)).toBeNull();
+  });
+});
+
+describe('findAborted', () => {
+  const done = (o: Partial<CaseExecution> = {}): CaseExecution => ({
+    actual: null, stdout: '', error: null, timedOut: false, elapsedMs: 1, ...o,
+  });
+
+  it('is undefined when every case has a result of the code', () => {
+    expect(findAborted([])).toBeUndefined();
+    expect(findAborted([done(), done({ error: 'ValueError: boom' }), done({ timedOut: true }), done({ violation: 'No.' })])).toBeUndefined();
+  });
+
+  it('returns the first case that ended without a result', () => {
+    const stopped = done({ error: 'The run was stopped.', aborted: true });
+    expect(findAborted([done(), stopped, done({ error: 'later', aborted: true })])).toBe(stopped);
   });
 });

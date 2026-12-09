@@ -32,6 +32,14 @@ function isOAuthFlowError(exception: unknown): boolean {
   return name === 'TokenError' || name === 'InternalOAuthError';
 }
 
+// The body parser rejects an oversized body before any controller runs. Its
+// error is not an HttpException: it is recognised by its `type`. Any other
+// thrown object is handled as before, whatever status it carries.
+function isPayloadTooLarge(e: unknown): boolean {
+  if (e instanceof HttpException) return e.getStatus() === 413;
+  return typeof e === 'object' && e !== null && (e as { type?: unknown }).type === 'entity.too.large';
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -135,6 +143,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return {
         status: 409,
         payload: { error: { code: 'CONFLICT', message: exception.message } },
+      };
+    }
+    if (isPayloadTooLarge(exception)) {
+      return {
+        status: 413,
+        payload: { error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } },
       };
     }
     if (exception instanceof HttpException) {

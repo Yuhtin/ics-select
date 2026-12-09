@@ -9,9 +9,9 @@ import {
   type Verdict,
 } from '@ics-select/shared';
 import type { ProblemDto } from '../../lib/queries/problems';
-import { formatArgs, formatValue } from '../../lib/problems/format';
+import { displayArgs, displayText, displayValue } from '../../lib/problems/format';
 
-const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
+export const VERDICT_STYLE: Record<Verdict, { icon: LucideIcon; text: string; border: string }> = {
   ACCEPTED: { icon: CheckCircle2, text: 'text-success', border: 'border-success' },
   WRONG_ANSWER: { icon: XCircle, text: 'text-danger', border: 'border-danger' },
   RUNTIME_ERROR: { icon: AlertTriangle, text: 'text-danger', border: 'border-danger' },
@@ -28,7 +28,7 @@ const STATUS_LABEL: Record<CaseStatus, string> = {
   CONSTRAINT_VIOLATED: VERDICT_LABELS.CONSTRAINT_VIOLATED,
 };
 
-function Field({ label, children }: { label: string; children: string }) {
+export function Field({ label, children }: { label: string; children: string }) {
   return (
     <div className="grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-3">
       <dt className="font-sans text-xs text-fg-mute">{label}</dt>
@@ -66,21 +66,21 @@ function CaseRow({ problem, result }: { problem: ProblemDto; result: CaseJudgeme
         </span>
       </div>
       <dl className="mt-3 space-y-2">
-        <Field label="Input">{formatArgs(problem.params, example.args)}</Field>
-        <Field label="Expected">{formatValue(example.expected)}</Field>
-        {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{formatValue(result.actual)}</Field>}
+        <Field label="Input">{displayArgs(problem.params, example.args)}</Field>
+        <Field label="Expected">{displayValue(example.expected)}</Field>
+        {(status === 'PASSED' || status === 'WRONG_ANSWER') && <Field label="Output">{displayValue(result.actual)}</Field>}
       </dl>
       {status === 'RUNTIME_ERROR' && result.error && (
         <pre
           data-testid="case-error"
           className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-input bg-danger-soft p-3 font-mono text-[13px] leading-relaxed text-fg"
         >
-          {result.error}
+          {displayText(result.error)}
         </pre>
       )}
       {status === 'CONSTRAINT_VIOLATED' && result.error && (
         <p data-testid="case-violation" className="mt-3 rounded-input bg-danger-soft p-3 font-sans text-sm leading-relaxed text-fg">
-          {result.error}
+          {displayText(result.error)}
         </p>
       )}
       {status === 'TIME_LIMIT_EXCEEDED' && (

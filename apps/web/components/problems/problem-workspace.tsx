@@ -2,14 +2,38 @@
 
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Play } from 'lucide-react';
-import { judge, judgeCase, type Judgement } from '@ics-select/shared';
-import type { ProblemDto } from '../../lib/queries/problems';
+import { useQueryClient } from '@tanstack/react-query';
+import { ExternalLink, Loader2, Play, Send } from 'lucide-react';
+import {
+  BATTERY_MISMATCH_CODE,
+  SUBMISSION_CODE_MAX_LENGTH,
+  buildSubmissionInput,
+  describeFailedCase,
+  findAborted,
+  judge,
+  judgeCase,
+  toStorableText,
+  type JsonValue,
+  type Judgement,
+  type SubmissionSummary,
+} from '@ics-select/shared';
+import {
+  createSubmission,
+  fetchProblemBattery,
+  fetchSubmission,
+  problemKeys,
+  useSubmissions,
+  type ProblemDto,
+} from '../../lib/queries/problems';
+import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { Button } from '../ui/button';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
+import { SubmissionHistory } from './submission-history';
+import { SubmissionResult, type SubmissionResultData } from './submission-result';
 
 const EditorFallback = () => (
   <div role="status" className="flex min-h-[320px] items-center justify-center font-sans text-sm text-fg-mute">
@@ -24,12 +48,83 @@ const DIFFICULTY_LABEL = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' } as con
 const LANGUAGE_LABEL = { python: 'Python 3' } as const;
 // Matches the `lg:` breakpoint of the grid below.
 const EDITOR_LAYOUT_QUERY = '(min-width: 1024px)';
+// A problem's battery changes only when its content is seeded again.
+const BATTERY_STALE_MS = 5 * 60_000;
+
+type Activity = 'run' | 'submit' | 'open';
+type Case = { args: JsonValue[]; expected: JsonValue };
+
+/** What the Results section shows. */
+type ResultView =
+  | { kind: 'run'; judgement: Judgement }
+  // `unsaved` says why a judged result was not saved; null when it was.
+  | { kind: 'submission'; submission: SubmissionResultData; unsaved: string | null; fromHistory: boolean };
+
+const UNSAVED_RETRY = 'This result could not be saved to your submissions. Submit again to record it.';
+const UNSAVED_REJECTED =
+  'This result could not be saved to your submissions: the server did not accept it. Submitting the same code again will not change that.';
+const UNSAVED_STALE =
+  'The test cases of this problem changed while your code ran, so this result was not saved. Submit again to run the current cases.';
+const SIGNED_OUT = 'This result could not be saved because your session has ended. Sign in again, then submit it.';
+
+/** Why a judged result was not saved, and whether submitting again can help. */
+function unsavedReason(err: unknown): string {
+  if (!(err instanceof ApiErrorResponse)) return UNSAVED_RETRY;
+  if (err.apiError?.code === BATTERY_MISMATCH_CODE) return UNSAVED_STALE;
+  if (err.status === 429) return `${err.message} This result was not saved.`;
+  if (err.status === 401 || err.status === 403) return SIGNED_OUT;
+  // A request timeout is temporary; any other 4xx is answered the same way every time.
+  if (err.status >= 400 && err.status < 500 && err.status !== 408) return UNSAVED_REJECTED;
+  return UNSAVED_RETRY;
+}
+
+const EMPTY_CODE = 'Write your solution before submitting.';
+const CODE_TOO_LONG = `Your code is longer than the ${SUBMISSION_CODE_MAX_LENGTH.toLocaleString('en-US')} characters a submission can hold. Shorten it to submit.`;
+
+/** Why this code cannot be stored as a submission, or null when it can. */
+function unsubmittable(source: string): string | null {
+  const text = toStorableText(source);
+  if (text.trim() === '') return EMPTY_CODE;
+  return text.length > SUBMISSION_CODE_MAX_LENGTH ? CODE_TOO_LONG : null;
+}
+
+const NO_RESULT = 'The run ended before your code produced a result. Try again.';
+
+const IDLE_HINT = 'Run your code against the examples, or submit it to check every case.';
+const ACTIVITY_HINT: Record<Activity, string> = {
+  run: 'Running your code against the examples…',
+  submit: 'Running your code against every case…',
+  open: 'Opening the submission…',
+};
+
+const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
+  const queryClient = useQueryClient();
   const code = useRef(problem.starterCode);
-  const [running, setRunning] = useState(false);
-  const [judgement, setJudgement] = useState<Judgement | null>(null);
+  // The editor reads its document once; a new revision remounts it with new code.
+  const [editorDoc, setEditorDoc] = useState({ code: problem.starterCode, revision: 0 });
+  const [activity, setActivity] = useState<Activity | null>(null);
+  const [view, setView] = useState<ResultView | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  // Why the last Submit did not start; cleared by the next action.
+  const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
+  // A past submission waiting for the member to confirm replacing the editor's code.
+  const [pendingOpen, setPendingOpen] = useState<SubmissionSummary | null>(null);
+  // Code that already exists in the history: the last one submitted or opened.
+  const recorded = useRef<string | null>(null);
+  const mounted = useRef(true);
+  const history = useSubmissions(problem.slug);
+  const busy = activity !== null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const runner = getCodeRunner();
@@ -40,36 +135,159 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     return () => runner.dispose?.();
   }, []);
 
+  /**
+   * Executes `source` against `cases` in order, stopping at the first one that
+   * does not pass. Throws when a case ended without a result of the member's
+   * code (the runner stopped, or the value could not be read): such a run has
+   * no verdict.
+   */
+  const execute = async (source: string, cases: Case[]): Promise<Judgement> => {
+    const executions = await getCodeRunner().run({
+      code: source,
+      language: problem.language,
+      problem: {
+        functionName: problem.functionName,
+        params: problem.params,
+        ...(problem.constraints && { constraints: problem.constraints }),
+      },
+      cases: cases.map((c) => ({ args: c.args })),
+      // Nothing runs past the first case that does not pass.
+      stopWhen: (execution, index) => judgeCase(cases[index].expected, execution, problem.comparison) !== 'PASSED',
+    });
+    const aborted = findAborted(executions);
+    if (aborted) throw new Error(aborted.error ?? NO_RESULT);
+    const judgement = judge(cases, executions, problem.comparison);
+    // A failing case the runner never reported is not a result either.
+    if (judgement.failedIndex !== null && judgement.failedIndex >= executions.length) throw new Error(NO_RESULT);
+    return judgement;
+  };
+
+  const fail = (err: unknown, fallback: string) => {
+    setView(null);
+    setRunError(err instanceof Error ? err.message : fallback);
+  };
+
   const run = async () => {
-    if (running) return;
-    setRunning(true);
+    if (busy) return;
+    setActivity('run');
+    setSubmitBlocked(null);
     setRunError(null);
     try {
-      const executions = await getCodeRunner().run({
-        code: code.current,
-        language: problem.language,
-        problem: {
-          functionName: problem.functionName,
-          params: problem.params,
-          ...(problem.constraints && { constraints: problem.constraints }),
-        },
-        cases: problem.examples.map((e) => ({ args: e.args })),
-        // Nothing runs past the first case that does not pass.
-        stopWhen: (execution, index) =>
-          judgeCase(problem.examples[index].expected, execution, problem.comparison) !== 'PASSED',
-      });
       // Run judges the example cases only and stores nothing.
-      setJudgement(judge(problem.examples, executions, problem.comparison));
+      setView({ kind: 'run', judgement: await execute(code.current, problem.examples) });
     } catch (err) {
-      setJudgement(null);
-      setRunError(err instanceof Error ? err.message : 'Could not run your code.');
+      fail(err, 'Could not run your code.');
     } finally {
-      setRunning(false);
+      setActivity(null);
     }
+  };
+
+  /** Runs `source` against the full battery and stores the result. */
+  const judgeAndStore = async (source: string, retried: boolean): Promise<void> => {
+    const batteryKey = problemKeys.battery(problem.slug);
+    const { cases, hash } = await queryClient.fetchQuery({
+      queryKey: batteryKey,
+      queryFn: () => fetchProblemBattery(problem.slug),
+      staleTime: BATTERY_STALE_MS,
+    });
+    const judgement = await execute(source, cases);
+    // Nothing is stored for a page the member has already left.
+    if (!mounted.current) return;
+    const input = buildSubmissionInput(source, problem.language, judgement, hash);
+    try {
+      const stored = await createSubmission(problem.slug, input);
+      queryClient.setQueryData(problemKeys.submission(problem.slug, stored.id), stored);
+      recorded.current = source;
+      setOpenId(stored.id);
+      setView({ kind: 'submission', submission: stored, unsaved: null, fromHistory: false });
+      await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
+    } catch (err) {
+      const apiError = err instanceof ApiErrorResponse ? err : null;
+      if (!retried && apiError?.apiError?.code === BATTERY_MISMATCH_CODE) {
+        // The problem's cases changed since they were loaded: load them again and run once more.
+        queryClient.removeQueries({ queryKey: batteryKey, exact: true });
+        return judgeAndStore(source, true);
+      }
+      // The verdict is still shown; only the record is missing.
+      const failedCase = input.failedCase && describeFailedCase(input.failedCase, cases[input.failedCase.index]);
+      setOpenId(null);
+      setView({
+        kind: 'submission',
+        submission: { ...input, failedCase },
+        unsaved: unsavedReason(err),
+        fromHistory: false,
+      });
+    }
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    // Code that cannot be stored is not run: its result would have nowhere to go.
+    const blocked = unsubmittable(code.current);
+    setSubmitBlocked(blocked);
+    if (blocked) return;
+    setActivity('submit');
+    setRunError(null);
+    setOpenError(null);
+    try {
+      await judgeAndStore(code.current, false);
+    } catch (err) {
+      fail(err, 'Could not submit your code.');
+    } finally {
+      setActivity(null);
+    }
+  };
+
+  /** Loads a past submission: its code goes to the editor, its result to the panel. */
+  const loadSubmission = async (summary: SubmissionSummary) => {
+    if (busy) return;
+    setActivity('open');
+    setSubmitBlocked(null);
+    setOpenError(null);
+    try {
+      const submission = await queryClient.fetchQuery({
+        queryKey: problemKeys.submission(problem.slug, summary.id),
+        queryFn: () => fetchSubmission(problem.slug, summary.id),
+        // A stored submission never changes.
+        staleTime: Infinity,
+      });
+      code.current = submission.code;
+      recorded.current = submission.code;
+      setEditorDoc((d) => ({ code: submission.code, revision: d.revision + 1 }));
+      setOpenId(submission.id);
+      setRunError(null);
+      setView({ kind: 'submission', submission, unsaved: null, fromHistory: true });
+    } catch {
+      setOpenError('Could not open this submission.');
+    } finally {
+      setActivity(null);
+    }
+  };
+
+  /** Opening a submission replaces the editor's code; code that exists nowhere else is confirmed first. */
+  const openSubmission = (summary: SubmissionSummary) => {
+    if (busy) return;
+    const unrecorded = code.current !== problem.starterCode && code.current !== recorded.current;
+    if (unrecorded) setPendingOpen(summary);
+    else void loadSubmission(summary);
   };
 
   return (
     <div className="space-y-8">
+      <ConfirmDialog
+        isOpen={pendingOpen !== null}
+        onClose={() => setPendingOpen(null)}
+        onConfirm={() => {
+          const summary = pendingOpen;
+          setPendingOpen(null);
+          if (summary) void loadSubmission(summary);
+        }}
+        title="Replace the code in the editor?"
+        description="The code you are writing has not been submitted. Opening this submission replaces it."
+        confirmLabel="Replace code"
+        cancelLabel="Keep editing"
+        confirmColor="primary"
+      />
       <StudioPageHeader
         eyebrow={['Problem', problem.difficulty && DIFFICULTY_LABEL[problem.difficulty]].filter(Boolean).join(' · ')}
         title={problem.title}
@@ -97,32 +315,79 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
               <span className="font-mono text-[11px] uppercase tracking-label text-fg-mute">
                 {LANGUAGE_LABEL[problem.language]}
               </span>
-              <Button size="sm" onClick={run} disabled={running} aria-busy={running} className="min-h-9">
-                {running ? (
-                  <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-                ) : (
-                  <Play aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
-                )}
-                {running ? 'Running…' : 'Run'}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={run}
+                  disabled={busy}
+                  aria-busy={activity === 'run'}
+                  className="min-h-9"
+                >
+                  {activity === 'run' ? (
+                    <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                  ) : (
+                    <Play aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                  {activity === 'run' ? 'Running…' : 'Run'}
+                </Button>
+                <Button size="sm" onClick={submit} disabled={busy} aria-busy={activity === 'submit'} className="min-h-9">
+                  {activity === 'submit' ? (
+                    <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                  ) : (
+                    <Send aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                  {activity === 'submit' ? 'Submitting…' : 'Submit'}
+                </Button>
+              </div>
             </div>
-            <CodeEditor initialValue={problem.starterCode} onChange={(value) => (code.current = value)} />
+            <CodeEditor
+              key={editorDoc.revision}
+              initialValue={editorDoc.code}
+              onChange={(value) => (code.current = value)}
+            />
           </section>
 
           <section aria-label="Results" aria-live="polite" className="space-y-4">
             <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Results</h2>
-            {runError ? (
-              <p role="alert" className="rounded-card border border-border-token border-l-[3px] border-l-danger bg-surface p-4 font-sans text-sm text-fg-soft">
-                {runError}
-              </p>
-            ) : judgement ? (
-              <RunResults problem={problem} judgement={judgement} />
-            ) : (
-              <p className="font-sans text-sm text-fg-mute">
-                {running ? 'Running your code against the examples…' : 'Run your code to check it against the examples.'}
+            {submitBlocked && (
+              <p role="alert" data-testid="submit-blocked" className={`${ALERT} border-l-warn`}>
+                {submitBlocked}
               </p>
             )}
+            {runError ? (
+              <p role="alert" className={`${ALERT} border-l-danger`}>
+                {runError}
+              </p>
+            ) : view?.kind === 'run' ? (
+              <RunResults problem={problem} judgement={view.judgement} />
+            ) : view?.kind === 'submission' ? (
+              <>
+                {view.fromHistory && (
+                  <p className="font-sans text-sm text-fg-mute">Showing a past submission. Its code is in the editor.</p>
+                )}
+                <SubmissionResult problem={problem} submission={view.submission} />
+                {view.unsaved && (
+                  <p role="alert" className={`${ALERT} border-l-warn`}>
+                    {view.unsaved}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="font-sans text-sm text-fg-mute">{activity ? ACTIVITY_HINT[activity] : IDLE_HINT}</p>
+            )}
           </section>
+
+          <SubmissionHistory
+            submissions={history.data}
+            isLoading={history.isLoading}
+            isError={history.isError}
+            onRetry={() => history.refetch()}
+            openId={openId}
+            disabled={busy}
+            onOpen={openSubmission}
+            openError={openError}
+          />
         </div>
       </div>
     </div>

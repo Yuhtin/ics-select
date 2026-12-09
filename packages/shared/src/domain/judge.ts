@@ -120,6 +120,17 @@ export interface CaseExecution {
   elapsedMs: number;
   /** Message of the problem constraint this case broke, if any. */
   violation?: string | null;
+  /**
+   * True when the case produced no result of the member's code: the runner
+   * was released or stopped, or the returned value could not be read.
+   * `error` then describes what happened. Such a case has no verdict.
+   */
+  aborted?: boolean;
+}
+
+/** The first execution that ended without a result of the member's code, if any. */
+export function findAborted(executions: ReadonlyArray<CaseExecution>): CaseExecution | undefined {
+  return executions.find((e) => e.aborted === true);
 }
 
 export interface RunRequest {

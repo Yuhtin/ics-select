@@ -45,7 +45,11 @@ interface Session {
   closed: boolean;
 }
 
-const failure = (error: string): CaseExecution => ({ actual: null, stdout: '', error, timedOut: false, elapsedMs: 0 });
+// A case the runner could not carry out. It is marked `aborted`: there is no
+// result of the member's code to judge.
+const failure = (error: string): CaseExecution => ({
+  actual: null, stdout: '', error, timedOut: false, elapsedMs: 0, aborted: true,
+});
 
 /** The problem's constraints in the driver's terms, or null when it declares none. */
 export function toDriverConstraints({ params, constraints }: ProblemSignature): DriverConstraints | null {
@@ -97,7 +101,7 @@ export class PyodideRunner implements CodeRunner {
     for (const [index, c] of request.cases.entries()) {
       const execution = await this.runCase(request, c.args, constraints);
       results.push(execution);
-      if (execution.timedOut || execution.error !== null || execution.violation || request.stopWhen?.(execution, index)) break;
+      if (execution.aborted || execution.timedOut || execution.error !== null || execution.violation || request.stopWhen?.(execution, index)) break;
     }
     return results;
   }
@@ -150,6 +154,8 @@ export class PyodideRunner implements CodeRunner {
           timedOut: false,
           elapsedMs: Math.round(message.elapsedMs),
           ...(violation !== null && { violation }),
+          // The value came back outside the accepted bounds: nothing to judge.
+          ...(message.unreadable === true && { aborted: true }),
         };
         if (message.fatal) {
           this.close(session, 'The interpreter stopped.', execution);
