@@ -7,7 +7,7 @@ const row = (o: any = {}) => ({
   slug: 'two-sum', title: 'Two Sum', statement: 'Enunciado', functionName: 'two_sum',
   params: [{ name: 'nums', type: 'list[int]' }, { name: 'target', type: 'int' }],
   returnType: 'list[int]', starterCode: 'def two_sum(nums, target):\n    pass\n', comparison: 'EXACT',
-  constraints: null,
+  constraints: null, hints: ['Primeira dica', 'Segunda dica'],
   libraryItem: { url: 'https://leetcode.com/problems/two-sum/', difficulty: 'EASY' },
   testCases: [
     { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
@@ -39,8 +39,8 @@ describe('ProblemsService', () => {
       slug: 'two-sum', title: 'Two Sum', statement: 'Enunciado', language: 'python',
       functionName: 'two_sum',
       params: [{ name: 'nums', type: 'list[int]' }, { name: 'target', type: 'int' }],
-      returnType: 'list[int]', starterCode: 'def two_sum(nums, target):\n    pass\n', comparison: 'EXACT',
-      constraints: null,
+      returnType: 'list[int]', starterCode: 'def two_sum(nums, target):\n    pass', comparison: 'EXACT',
+      constraints: null, hints: ['Primeira dica', 'Segunda dica'],
       difficulty: 'EASY', sourceUrl: 'https://leetcode.com/problems/two-sum/',
       examples: [
         { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
@@ -67,13 +67,30 @@ describe('ProblemsService', () => {
     );
     const dto = await svc.getBySlug('two-sum');
     expect(Object.keys(dto).sort()).toEqual([
-      'comparison', 'constraints', 'difficulty', 'examples', 'functionName', 'language', 'params',
+      'comparison', 'constraints', 'difficulty', 'examples', 'functionName', 'hints', 'language', 'params',
       'returnType', 'slug', 'sourceUrl', 'starterCode', 'statement', 'title',
     ]);
     const { select } = prisma.problem.findUnique.mock.calls[0][0];
     expect(select.solutionCode).toBeUndefined();
     expect(select.solutionExplanation).toBeUndefined();
-    expect(select.hints).toBeUndefined();
+  });
+
+  it('returns the hints in their stored order', async () => {
+    prisma.problem.findUnique.mockResolvedValue(row({ hints: ['a', 'b', 'c'] }));
+    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ hints: ['a', 'b', 'c'] });
+    expect(prisma.problem.findUnique.mock.calls[0][0].select.hints).toBe(true);
+  });
+
+  it('returns no hints when the stored value is not a list of texts', async () => {
+    for (const [hints, expected] of [[null, []], ['one hint', []], [{ 0: 'a' }, []], [['a', 3, '', '  ', 'b'], ['a', 'b']]] as const) {
+      prisma.problem.findUnique.mockResolvedValue(row({ hints }));
+      await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ hints: expected });
+    }
+  });
+
+  it('returns the starter code without trailing blank lines', async () => {
+    prisma.problem.findUnique.mockResolvedValue(row({ starterCode: 'def two_sum(nums, target):\n    pass\n\n  \n\n' }));
+    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ starterCode: 'def two_sum(nums, target):\n    pass' });
   });
 
   it('returns the constraints the problem declares', async () => {
