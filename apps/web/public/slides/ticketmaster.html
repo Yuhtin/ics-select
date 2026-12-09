@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Arquitetando o Ticketmaster</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect" />
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+  /*
+    Identidade visual: ticketmaster.com.br, medida no site em 05/11/2026.
+    Azul primário rgb(2,77,223) na faixa do topo, canvas branco, texto #333,
+    navy #1D2333, vermelho #B3261E, fonte Averta (aqui Figtree, geométrica
+    parecida), botões retangulares com raio 3 a 4px, badges ESGOTADO em caixa
+    alta com peso 600, cards de evento com tarja azul do local acima da imagem.
+  */
+  :root {
+    --blue: #024DDF;
+    --blue-deep: #0B3FC4;
+    --blue-soft: #E8EEFC;
+    --navy: #1D2333;
+    --ink: #333333;
+    --ink2: #575757;
+    --mute: #8A8F9C;
+    --hair: #E3E6EE;
+    --hair2: #CDD2DD;
+    --soft: #F4F6FB;
+    --canvas: #FFFFFF;
+    --black: #0B0B0D;
+    --red: #B3261E;
+    --red-soft: #FBEAE8;
+    --green: #0E8A4A;
+    --green-soft: #E6F4EC;
+    --seat-off: #D5D9E3;
+  }
+  html, body { background: var(--canvas); color: var(--ink); font-family: 'Figtree', 'Helvetica Neue', Helvetica, Arial, sans-serif; letter-spacing: 0.3px; overflow: hidden; height: 100vh; margin: 0; }
+  .mono { font-family: 'JetBrains Mono', monospace; letter-spacing: 0; }
+  .wordmark { font-family: 'Figtree', sans-serif; font-weight: 800; letter-spacing: -0.03em; text-transform: lowercase; }
+  .slide { display: none; height: 100vh; width: 100vw; position: relative; background: var(--canvas); }
+  .slide.active { display: flex; }
+
+  /* Faixa azul do topo, igual ao header do site */
+  .tm-bar { background: var(--blue); color: #fff; height: 72px; }
+  .tm-bar .wordmark { font-size: 30px; }
+  .tm-bar .chip { border: 1px solid rgba(255,255,255,0.55); border-radius: 3px; padding: 4px 10px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+
+  /* Botão retangular do site */
+  .tm-btn { background: var(--blue-deep); color: #fff; border-radius: 3px; padding: 10px 18px; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; }
+  .tm-btn.ghost { background: transparent; border: 1px solid rgba(255,255,255,0.7); }
+
+  /* Badge ESGOTADO */
+  .badge { display: inline-flex; align-items: center; border-radius: 4px; padding: 4px 9px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; line-height: 1.1; }
+  .badge.blue { background: var(--blue); color: #fff; }
+  .badge.outline { border: 1px solid var(--blue); color: var(--blue); }
+  .badge.red { background: var(--red); color: #fff; }
+  .badge.green { background: var(--green); color: #fff; }
+  .badge.gray { background: var(--soft); color: var(--mute); border: 1px solid var(--hair); }
+
+  /* Card de evento: tarja azul do local, corpo branco, borda hairline */
+  .ev-card { border: 1px solid var(--hair); border-radius: 4px; background: var(--canvas); overflow: hidden; display: flex; flex-direction: column; }
+  .ev-card .strip { background: var(--blue); color: #fff; font-size: 13px; font-weight: 500; padding: 6px 12px; }
+  .ev-card .strip.navy { background: var(--navy); }
+  .ev-card .strip.red { background: var(--red); }
+  .ev-card .strip.green { background: var(--green); }
+  .ev-card .strip.gray { background: var(--soft); color: var(--ink2); }
+  .ev-card .body { padding: 18px 20px; }
+
+  /* Linha de lista, igual às linhas de evento */
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+  .row:last-child { border-bottom: 0; }
+
+  .code { white-space: pre; overflow: hidden; font-family: 'JetBrains Mono', monospace; font-size: 18px; line-height: 1.75; background: var(--navy); color: #E9ECF5; border-radius: 4px; padding: 28px 32px; letter-spacing: 0; }
+  .code .kw { color: #8FB4FF; font-weight: 700; }
+  .code .str { color: #FFD28A; }
+  .code .num { color: #FF9D7A; }
+  .code .com { color: #7E86A0; font-style: italic; }
+  .code .path { color: #FFFFFF; }
+
+  .x-strike { position: relative; }
+  .x-strike::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 3px; background: var(--red); transform: rotate(-6deg); }
+
+  /* Animação de entrada */
+  @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .slide.active .anim { animation: slideUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .slide.active .anim-fade { animation: fadeIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .slide.active .stagger > * { animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .slide.active .stagger > *:nth-child(1) { animation-delay: 0.05s; }
+  .slide.active .stagger > *:nth-child(2) { animation-delay: 0.13s; }
+  .slide.active .stagger > *:nth-child(3) { animation-delay: 0.21s; }
+  .slide.active .stagger > *:nth-child(4) { animation-delay: 0.29s; }
+  .slide.active .stagger > *:nth-child(5) { animation-delay: 0.37s; }
+  .slide.active .stagger > *:nth-child(6) { animation-delay: 0.45s; }
+  .slide.active .stagger > *:nth-child(7) { animation-delay: 0.53s; }
+  .slide.active .stagger > *:nth-child(8) { animation-delay: 0.61s; }
+  .slide.active .stagger > *:nth-child(9) { animation-delay: 0.69s; }
+  .slide.active .stagger > *:nth-child(10) { animation-delay: 0.77s; }
+  .slide.active .delay-1 { animation-delay: 0.15s; }
+  .slide.active .delay-2 { animation-delay: 0.3s; }
+  .slide.active .delay-3 { animation-delay: 0.45s; }
+  .slide.active .delay-4 { animation-delay: 0.6s; }
+
+  /* Diagramas em SVG */
+  svg.arch { width: 100%; height: 100%; font-family: 'Figtree', sans-serif; }
+  svg.arch text { letter-spacing: 0.2px; }
+  svg.arch .mono { font-family: 'JetBrains Mono', monospace; }
+
+  /* Mapa de assentos */
+  .seat { width: 32px; height: 32px; border-radius: 6px 6px 3px 3px; background: var(--blue); }
+  .seat.off { background: var(--seat-off); }
+  .seat.sel { background: var(--navy); outline: 3px solid var(--blue); outline-offset: 2px; }
+
+  /* Modo print fora do diálogo de impressão (render headless) */
+  body.print-mode { overflow: visible; height: auto; }
+  body.print-mode #deck { overflow: visible; height: auto; width: 1600px; display: block; position: static; }
+  body.print-mode .slide { display: flex; width: 1600px; height: 900px; position: relative; }
+  body.print-mode .slide *, body.print-mode .slide *::before, body.print-mode .slide *::after { animation: none !important; transition: none !important; }
+  body.print-mode > div.fixed { display: none; }
+
+  /* Impressão: um slide por página */
+  @media print {
+    @page { size: 1600px 900px; margin: 0; }
+    html, body { overflow: visible !important; height: auto !important; width: auto !important; background: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    #deck { overflow: visible !important; height: auto !important; width: auto !important; display: block !important; position: static !important; }
+    .slide { display: flex !important; width: 1600px !important; height: 900px !important; min-height: 900px !important; max-height: 900px !important; page-break-after: always !important; page-break-inside: avoid !important; break-after: page !important; break-inside: avoid !important; animation: none !important; position: relative !important; }
+    .slide:last-child { page-break-after: avoid !important; break-after: avoid !important; }
+    .slide *, .slide *::before, .slide *::after { animation: none !important; transition: none !important; }
+    body > div.fixed { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div id="deck" class="relative w-screen h-screen overflow-hidden"></div>
+
+<div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 mono text-[10px] uppercase tracking-[0.2em] pointer-events-none" style="color:#B5BAC6">
+  <span id="slide-num">01</span><span>/</span><span id="slide-total">??</span>
+</div>
+
+<script>
+// ─── Seções ─────────────────────────────────────────────────────
+const GROUP = {
+  cover:  { name: 'Capa',              num: '' },
+  antes:  { name: 'Antes de desenhar', num: '01' },
+  leitura:{ name: 'Leitura',           num: '02' },
+  compra: { name: 'Compra',            num: '03' },
+  prod:   { name: 'Produção',          num: '04' },
+  fim:    { name: 'Fechamento',        num: '' },
+};
+
+// ─── Requisitos (o tracker que o vídeo usa) ──────────────────────
+const REQS = {
+  func: [
+    { id: 'ver',     t: 'Visualizar os eventos disponíveis' },
+    { id: 'buscar',  t: 'Pesquisar eventos por palavra-chave e data' },
+    { id: 'comprar', t: 'Comprar ingresso para um evento' },
+  ],
+  nfunc: [
+    { id: 'dez',     t: '10 milhões de usuários simultâneos em dia de grande evento' },
+    { id: 'bots',    t: 'Impedir bots e vantagem por geolocalização' },
+    { id: 'fuzzy',   t: 'Busca tolera erro de digitação e acha palavras próximas' },
+    { id: 'assento', t: 'Nunca vender o mesmo assento para duas pessoas' },
+    { id: 'lat',     t: 'Pesquisa responde em menos de 500 ms' },
+    { id: 'cem',     t: 'Proporção de leitura para escrita de 100 : 1' },
+    { id: 'ha',      t: 'Alta disponibilidade' },
+  ],
+};
+
+// ─── Helpers de SVG pra diagramas ────────────────────────────────
+// Estilo do vídeo: ícone grande, label embaixo, setas tracejadas, balões
+// tracejados com anotações. Cor só com significado: navy = fluxo, azul =
+// leitura/destaque, vermelho = caminho errado, verde = deu certo, cinza = nota.
+const DEFS = `
+  <defs>
+    <marker id="m-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#024DDF"/></marker>
+    <marker id="m-navy" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1D2333"/></marker>
+    <marker id="m-red" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#B3261E"/></marker>
+    <marker id="m-gray" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8A8F9C"/></marker>
+    <marker id="m-green" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#0E8A4A"/></marker>
+  </defs>`;
+// Markers ficam num único SVG sempre visível. Se cada diagrama tivesse os seus, o
+// Chrome resolveria url(#m-blue) pro primeiro id do documento, dentro de um slide
+// display:none, e as setas perderiam a ponta no modo apresentação.
+document.body.insertAdjacentHTML('afterbegin', `<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">${DEFS}</svg>`);
+
+let LABELS = [];
+function svg(inner, vb = '0 0 1300 540') {
+  const labels = LABELS.join(''); LABELS = [];
+  return `<svg class="arch" viewBox="${vb}" preserveAspectRatio="xMidYMid meet">${inner}${labels}</svg>`;
+}
+const LUCIDE = {
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M6 15h4"/>',
+  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+};
+// Ícone flat centrado em (cx, cy). s = tamanho da caixa.
+function ico(kind, cx, cy, s = 64) {
+  const h = s / 2;
+  switch (kind) {
+    case 'user': return `
+      <rect x="${cx - h}" y="${cy - h + 6}" width="${s * 0.62}" height="${s * 0.46}" rx="3" fill="#1D2333"/>
+      <rect x="${cx - h + 4}" y="${cy - h + 10}" width="${s * 0.62 - 8}" height="${s * 0.46 - 10}" rx="1" fill="#2F80ED"/>
+      <rect x="${cx - h + s * 0.22}" y="${cy - h + 6 + s * 0.46}" width="${s * 0.18}" height="${s * 0.1}" fill="#1D2333"/>
+      <rect x="${cx - h + s * 0.12}" y="${cy - h + 6 + s * 0.54}" width="${s * 0.38}" height="${s * 0.06}" rx="2" fill="#1D2333"/>
+      <rect x="${cx + h - s * 0.3}" y="${cy - h}" width="${s * 0.3}" height="${s * 0.82}" rx="3" fill="#1D2333"/>
+      <rect x="${cx + h - s * 0.24}" y="${cy - h + 8}" width="${s * 0.18}" height="3" fill="#8A8F9C"/>
+      <rect x="${cx + h - s * 0.24}" y="${cy - h + 16}" width="${s * 0.18}" height="3" fill="#8A8F9C"/>
+      <circle cx="${cx + h - s * 0.15}" cy="${cy + h - s * 0.3}" r="2.5" fill="#1ED760"/>`;
+    case 'gateway': return `
+      <rect x="${cx - h}" y="${cy - h}" width="${s}" height="${s}" rx="8" fill="#8C4FFF"/>
+      <text x="${cx}" y="${cy + s * 0.14}" text-anchor="middle" font-size="${s * 0.42}" font-weight="700" fill="#fff" class="mono">&lt;/&gt;</text>
+      <path d="M${cx - h + 10} ${cy - h + 12} v${s - 24}" stroke="#fff" stroke-width="2" opacity="0.6"/>
+      <path d="M${cx + h - 10} ${cy - h + 12} v${s - 24}" stroke="#fff" stroke-width="2" opacity="0.6"/>`;
+    case 'server': return `
+      <path d="M${cx - h * 0.55} ${cy - h} l${h * 0.45} -${h * 0.25} h${h * 0.85} v${s * 0.92} l-${h * 0.45} ${h * 0.25} h-${h * 0.85} z" fill="#2E3A5C"/>
+      <rect x="${cx - h * 0.55}" y="${cy - h}" width="${h * 0.85}" height="${s * 0.92}" rx="3" fill="#1D2333"/>
+      <rect x="${cx - h * 0.4}" y="${cy - h + 10}" width="${h * 0.55}" height="4" fill="#5B8DEF"/>
+      <rect x="${cx - h * 0.4}" y="${cy - h + 22}" width="${h * 0.55}" height="4" fill="#5B8DEF"/>
+      <rect x="${cx - h * 0.4}" y="${cy - h + 34}" width="${h * 0.55}" height="4" fill="#5B8DEF"/>
+      <circle cx="${cx - h * 0.1}" cy="${cy + h - 14}" r="3" fill="#1ED760"/>`;
+    case 'db': return `
+      <path d="M${cx - h * 0.8} ${cy - h * 0.55} v${s * 0.62} a${h * 0.8} ${h * 0.3} 0 0 0 ${s * 0.8} 0 v-${s * 0.62} z" fill="#2F80ED"/>
+      <ellipse cx="${cx}" cy="${cy - h * 0.55}" rx="${h * 0.8}" ry="${h * 0.3}" fill="#7FB6F7"/>
+      <path d="M${cx - h * 0.8} ${cy - h * 0.1} a${h * 0.8} ${h * 0.3} 0 0 0 ${s * 0.8} 0" fill="none" stroke="#1D2333" stroke-width="1.5" opacity="0.5"/>
+      <path d="M${cx - h * 0.8} ${cy + h * 0.33} a${h * 0.8} ${h * 0.3} 0 0 0 ${s * 0.8} 0" fill="none" stroke="#1D2333" stroke-width="1.5" opacity="0.5"/>
+      <image href="https://cdn.simpleicons.org/postgresql/336791" x="${cx - h - 10}" y="${cy + h * 0.15}" width="${s * 0.5}" height="${s * 0.5}"/>`;
+    case 'redis': return `<image href="ticketmaster/redis.svg" x="${cx - h}" y="${cy - h}" width="${s}" height="${s}"/>`;
+    case 'es': return `<image href="https://cdn.simpleicons.org/elasticsearch/005571" x="${cx - h}" y="${cy - h}" width="${s}" height="${s}"/>`;
+    case 'kafka': return `<image href="https://cdn.simpleicons.org/apachekafka/231F20" x="${cx - h}" y="${cy - h}" width="${s}" height="${s}"/>`;
+    case 'cloudflare': return `<image href="https://cdn.simpleicons.org/cloudflare/F38020" x="${cx - h}" y="${cy - h}" width="${s}" height="${s}"/>`;
+    case 'worker': case 'payment': case 'lb': case 'cloud': case 'debezium': case 'crowd': {
+      const map = { worker: ['cog', '#1D2333'], payment: ['card', '#1D2333'], lb: ['network', '#024DDF'], cloud: ['cloud', '#8A8F9C'], debezium: ['repeat', '#024DDF'], crowd: ['users', '#1D2333'] };
+      const [k, c] = map[kind];
+      return `<circle cx="${cx}" cy="${cy}" r="${h}" fill="#F4F6FB" stroke="#E3E6EE"/><svg x="${cx - h * 0.6}" y="${cy - h * 0.6}" width="${s * 0.6}" height="${s * 0.6}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[k]}</svg>`;
+    }
+  }
+  return '';
+}
+// Nó = ícone + label (+ sub). opts.s tamanho, opts.dim apaga (caminho descartado).
+function I(kind, cx, cy, label, opts = {}) {
+  const s = opts.s || 64;
+  const dim = opts.dim ? 'opacity="0.45"' : '';
+  const sub = opts.sub ? `<text x="${cx}" y="${cy + s / 2 + 40}" text-anchor="middle" font-size="12" fill="#8A8F9C">${opts.sub}</text>` : '';
+  return `<g ${dim}>${ico(kind, cx, cy, s)}<text x="${cx}" y="${cy + s / 2 + 22}" text-anchor="middle" font-size="${opts.fs || 16}" font-weight="700" fill="#1D2333">${label}</text>${sub}</g>`;
+}
+// Balão tracejado. lines: string ou array de segmentos [texto, cor, peso].
+function C(x, y, w, h, lines, opts = {}) {
+  const lh = opts.lh || 20, fs = opts.fs || 13, pad = 14;
+  const cls = opts.mono ? 'class="mono"' : '';
+  const dark = opts.dark;
+  const rows = lines.map((l, i) => {
+    const segs = typeof l === 'string' ? [[l, dark ? '#E9ECF5' : '#333', 400]] : (typeof l[0] === 'string' ? [l] : l);
+    let txt = '';
+    segs.forEach(([t, c, wgt]) => { if (opts.mono) t = t.replace(/ {2,}/g, m => '\u00A0'.repeat(m.length)); txt += `<tspan fill="${c || (dark ? '#E9ECF5' : '#333')}" font-weight="${wgt || 400}">${t}</tspan>`; });
+    return `<text x="${x + pad}" y="${y + pad + fs + i * lh}" font-size="${fs}" ${cls}>${txt}</text>`;
+  }).join('');
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${dark ? '#1D2333' : '#fff'}" stroke="${dark ? '#1D2333' : (opts.stroke || '#B9C3E6')}" stroke-width="1.5" ${dark ? '' : 'stroke-dasharray="5 4"'}/>${rows}`;
+}
+// Seta. Tracejada por padrão (estilo do vídeo), navy. opts.solid pra cheia.
+function A(x1, y1, x2, y2, opts = {}) {
+  const c = opts.color || '#1D2333';
+  const id = { '#024DDF': 'm-blue', '#1D2333': 'm-navy', '#B3261E': 'm-red', '#8A8F9C': 'm-gray', '#0E8A4A': 'm-green' }[c] || 'm-navy';
+  const d = opts.d || `M${x1} ${y1} L${x2} ${y2}`;
+  const dash = opts.solid ? '' : 'stroke-dasharray="7 6"';
+  if (opts.label) {
+    const w = opts.label.length * 7.4 + 18;
+    LABELS.push(`
+    <rect x="${opts.lx - w / 2}" y="${opts.ly - 12}" width="${w}" height="21" rx="3" fill="#fff" stroke="#E3E6EE"/>
+    <text x="${opts.lx}" y="${opts.ly + 3}" text-anchor="middle" font-size="12" font-weight="600" fill="${c}" class="mono">${opts.label}</text>`);
+  }
+  return `<path d="${d}" fill="none" stroke="${c}" stroke-width="${opts.sw || 2}" marker-end="url(#${id})" ${dash}/>`;
+}
+// Conector fino de balão (sem ponta grande).
+function L(x1, y1, x2, y2) { return `<path d="M${x1} ${y1} L${x2} ${y2}" stroke="#B9C3E6" stroke-width="1.5" stroke-dasharray="3 4" marker-end="url(#m-gray)"/>`; }
+function S(x, y, n, color = '#024DDF') {
+  return `<circle cx="${x}" cy="${y}" r="13" fill="${color}"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${n}</text>`;
+}
+function X(x, y, w, h) {
+  return `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="#B3261E" stroke-width="4" stroke-linecap="round"/><line x1="${x + w}" y1="${y}" x2="${x}" y2="${y + h}" stroke="#B3261E" stroke-width="4" stroke-linecap="round"/>`;
+}
+const M = { GET: '#0E8A4A', POST: '#024DDF', PUT: '#C9A227', DELETE: '#B3261E' };
+const ep = (m, path, rest) => [[m + ' ', M[m], 700], [path, '#333', 400], ...(rest ? [[rest, '#1D2333', 700]] : [])];
+
+// ─── Diagramas ──────────────────────────────────────────────────
+const DIAG = {};
+
+DIAG.entidades = () => {
+  const card = (x, y, title, fields, color) => `
+    <rect x="${x}" y="${y}" width="230" height="${40 + fields.length * 26 + 14}" rx="4" fill="#fff" stroke="#E3E6EE" stroke-width="1.5"/>
+    <path d="M${x} ${y + 4} a4 4 0 0 1 4 -4 h222 a4 4 0 0 1 4 4 v30 h-230 z" fill="${color || '#024DDF'}"/>
+    <text x="${x + 14}" y="${y + 23}" font-size="16" font-weight="700" fill="#fff">${title}</text>
+    ${fields.map((f, i) => `<text x="${x + 14}" y="${y + 60 + i * 26}" font-size="14" fill="${f.startsWith('*') ? '#024DDF' : '#333'}" font-weight="${f.startsWith('*') || f.startsWith('#') ? '700' : '400'}" class="mono">${f.replace(/^[*#]/, '')}</text>`).join('')}`;
+  return svg(`
+    ${card(40, 40, 'User', ['#id', 'name', 'email'])}
+    ${card(330, 40, 'Event', ['#id', 'name', 'description', 'date', 'type', 'artist', 'status', '*venue_id'])}
+    ${card(620, 40, 'Venue', ['#id', 'name', 'type', 'address', 'capacity', 'seat_map (json)'], '#1D2333')}
+    ${card(330, 330, 'Ticket', ['#id', '*event_id', 'seat', 'price', 'type', 'status'])}
+    ${card(40, 330, 'Booking', ['#id', '*ticket_id', '*user_id', 'created_at'], '#1D2333')}
+    ${A(560, 120, 620, 120, { color: '#8A8F9C', label: 'acontece em', lx: 590, ly: 100 })}
+    ${A(445, 330, 445, 266, { color: '#8A8F9C', label: 'pertence a', lx: 445, ly: 300 })}
+    ${A(270, 400, 330, 400, { color: '#8A8F9C' })}
+    ${A(155, 330, 155, 150, { color: '#8A8F9C', label: 'comprado por', lx: 155, ly: 240 })}
+    <text x="920" y="90" font-size="18" font-weight="700" fill="#333">Status do ticket</text>
+    <rect x="920" y="110" width="150" height="34" rx="4" fill="#024DDF"/><text x="995" y="132" text-anchor="middle" font-size="13" font-weight="600" fill="#fff">AVAILABLE</text>
+    <rect x="920" y="154" width="150" height="34" rx="4" fill="#fff" stroke="#024DDF"/><text x="995" y="176" text-anchor="middle" font-size="13" font-weight="600" fill="#024DDF">RESERVED</text>
+    <rect x="920" y="198" width="150" height="34" rx="4" fill="#1D2333"/><text x="995" y="220" text-anchor="middle" font-size="13" font-weight="600" fill="#fff">BOOKED</text>
+    <text x="920" y="290" font-size="15" fill="#575757">Cada cadeira de um show é um ticket.</text>
+    <text x="920" y="314" font-size="15" fill="#575757">Allianz Parque, 45 mil lugares:</text>
+    <text x="920" y="338" font-size="15" fill="#575757">45 mil linhas em Ticket por evento.</text>
+    <text x="920" y="390" font-size="15" fill="#575757">O seat_map pode ser JSON no Venue</text>
+    <text x="920" y="414" font-size="15" fill="#575757">ou uma tabela Seat separada.</text>
+    <text x="920" y="438" font-size="15" fill="#575757">Não precisa ser perfeito agora.</text>
+  `);
+};
+
+
+// Arquitetura inicial
+DIAG.inicial = () => svg(`
+  ${I('user', 90, 130, 'User 1')}
+  ${I('user', 90, 270, 'User 2')}
+  ${I('user', 90, 410, 'User 3')}
+  ${A(135, 150, 395, 250)}
+  ${A(135, 270, 395, 270)}
+  ${A(135, 390, 395, 290)}
+  ${I('gateway', 430, 270, 'API Gateway')}
+  ${C(335, 70, 190, 84, [['Roteamento', '#6B3FD6', 700], ['Autenticação', '#6B3FD6', 700], ['Rate limiting', '#6B3FD6', 700]], { lh: 22, fs: 14 })}
+  ${L(430, 154, 430, 232)}
+  ${A(470, 270, 745, 270)}
+  ${I('server', 790, 270, 'Event Service', { sub: 'tudo sobre eventos' })}
+  ${C(520, 320, 200, 128, [ep('GET', '/'), ep('POST', '/event'), ep('GET', '/event/', '{event_id}'), ep('PUT', '/event/', '{event_id}'), ep('DELETE', '/event/', '{event_id}')], { fs: 12, lh: 21, mono: true })}
+  ${L(615, 275, 615, 320)}
+  ${A(830, 270, 1095, 270)}
+  ${I('db', 1140, 270, 'Database', { sub: 'Postgres · fonte da verdade' })}
+  ${C(990, 350, 300, 150, [[['id: ', '#1D2333', 700], ['1234', '#333']], [['title: ', '#1D2333', 700], ['Show do Metallica...', '#333']], [['description: ', '#1D2333', 700], ['xyz...', '#333']], [['date: ', '#1D2333', 700], ['2026-03-14', '#333']], [['venue_id: ', '#1D2333', 700], ['999', '#333']], '...'], { mono: true, fs: 13, lh: 21 })}
+  ${L(1140, 328, 1140, 350)}
+`);
+
+// Cache
+DIAG.cache = () => svg(`
+  ${I('user', 90, 300, 'User')}
+  ${A(135, 300, 285, 300, { label: 'GET /event/1234', lx: 210, ly: 275 })}
+  ${I('gateway', 320, 300, 'API Gateway')}
+  ${A(360, 300, 605, 300)}
+  ${I('server', 650, 300, 'Event Service')}
+  ${A(680, 262, 880, 150, { color: '#024DDF', label: '1 · tem o 1234?', lx: 735, ly: 190 })}
+  ${A(905, 178, 712, 290, { color: '#8A8F9C', label: '2 · não tem (miss)', lx: 860, ly: 262 })}
+  ${I('redis', 930, 120, 'Cache', { sub: 'Redis · chave event:1234' })}
+  ${A(690, 300, 1095, 300, { label: '3 · SELECT no banco', lx: 890, ly: 322 })}
+  ${A(1140, 245, 985, 130, { color: '#0E8A4A', d: 'M1140 245 Q1150 110 985 118', label: '4 · grava no cache', lx: 1120, ly: 150 })}
+  ${I('db', 1140, 300, 'Database', { sub: 'Postgres' })}
+  ${C(60, 400, 470, 110, [[['A SEGUNDA PESSOA QUE CLICA', '#575757', 700]], [['Passo 1 responde ', '#333'], ['sim, tem (hit)', '#0E8A4A', 700], ['.', '#333']], 'Passos 2, 3 e 4 não acontecem.', 'O banco nem fica sabendo.'], { fs: 14, lh: 22 })}
+  ${C(640, 400, 420, 110, [[['MEMÓRIA × DISCO', '#575757', 700]], 'Memória responde em microssegundos.', 'Disco responde em milissegundos.', 'Mil a um milhão de vezes mais rápido.'], { fs: 14, lh: 22 })}
+`);
+
+// Busca
+DIAG.busca = () => svg(`
+  ${I('user', 90, 270, 'User')}
+  ${A(135, 270, 285, 270, { label: 'GET /search?keyword=bruno marz', lx: 210, ly: 240 })}
+  ${I('gateway', 320, 270, 'API Gateway')}
+  ${A(355, 245, 610, 130, { color: '#B3261E' })}
+  ${I('server', 650, 120, 'Event Service', { dim: true })}
+  ${X(615, 85, 70, 70)}
+  ${A(690, 120, 1095, 120, { color: '#B3261E', label: "SELECT ... LIKE '%bruno marz%'", lx: 890, ly: 95 })}
+  ${I('db', 1140, 120, 'Database', { sub: 'Postgres', dim: true })}
+  <text x="890" y="150" text-anchor="middle" font-size="13" font-weight="700" fill="#B3261E">table scan · 0 resultados · segundos</text>
+  ${A(355, 295, 610, 400, { color: '#024DDF' })}
+  ${I('server', 650, 410, 'Search Service', { sub: 'só busca, nada mais' })}
+  ${A(690, 410, 1095, 410, { color: '#024DDF', label: 'match fuzzy', lx: 890, ly: 385 })}
+  ${I('es', 1140, 410, 'Elasticsearch', { sub: 'índice invertido' })}
+  <text x="890" y="440" text-anchor="middle" font-size="13" font-weight="700" fill="#0E8A4A">Bruno Mars · 12 resultados · 38 ms</text>
+  ${C(60, 60, 420, 80, [[['POR QUE UM SERVIÇO SEPARADO', '#575757', 700]], 'Ferramenta própria, carga própria,', 'pipeline de sincronização próprio.'], { fs: 14, lh: 22 })}
+`);
+
+// CDC
+DIAG.cdc = () => svg(`
+  ${I('db', 130, 160, 'Postgres', { sub: 'fonte da verdade' })}
+  ${A(130, 215, 130, 275, { color: '#8A8F9C' })}
+  <text x="150" y="252" font-size="12" fill="#8A8F9C">todo write passa aqui</text>
+  ${C(40, 280, 230, 190, [[['WRITE-AHEAD LOG (WAL)', '#8FB4FF', 700]], 'INSERT event 105079', 'UPDATE event 211 name', 'DELETE event 4456', 'UPDATE event 554 date', [['...', '#7E86A0']]], { dark: true, mono: true, fs: 13, lh: 26 })}
+  ${A(270, 375, 380, 375, { label: 'lê o arquivo', lx: 325, ly: 350 })}
+  ${I('debezium', 425, 375, 'Debezium', { sub: 'conector CDC · não abre transação' })}
+  ${A(470, 375, 600, 375, { label: '1 evento por mudança', lx: 535, ly: 350 })}
+  ${I('kafka', 645, 375, 'Kafka', { sub: 'tópico events.changes' })}
+  ${A(690, 375, 820, 375, { label: 'consome', lx: 755, ly: 350 })}
+  ${I('worker', 865, 375, 'Worker', { sub: 'indexa no ES' })}
+  ${A(910, 375, 1095, 375, { color: '#024DDF' })}
+  ${I('es', 1140, 375, 'Elasticsearch', { sub: 'sempre em dia' })}
+  ${C(320, 60, 960, 150, [[['CHANGE DATA CAPTURE', '#575757', 700]], [['O banco já anota tudo. ', '#1D2333', 700], ['Cada alteração vai pro WAL antes de ir pra tabela.', '#333']], [['Ler o log não custa nada ao banco. ', '#1D2333', 700], ['Sem SELECT, sem transação, sem lock.', '#333']], [['Cada linha vira mensagem no Kafka. ', '#1D2333', 700], ['O worker consome e grava no Elasticsearch. Menos de 1 s.', '#333']]], { fs: 16, lh: 32 })}
+`);
+
+// CDC: mensagem + worker
+DIAG.cdcmsg = () => svg(`
+  ${C(40, 50, 400, 206, [[['MENSAGEM NO KAFKA (Debezium)', '#8FB4FF', 700]], '{ "op": "u",', '  "before": { "name": "Metalica M72" },', '  "after":  { "name": "Metallica M72",', '              "date": "2026-11-20",', '              "venue_id": 7 },', '  "source": { "table": "event", "lsn": 8812 } }'], { dark: true, mono: true, fs: 13, lh: 25 })}
+  ${C(470, 50, 400, 206, [[['O QUE O WORKER FAZ', '#575757', 700]], [['1 ', '#024DDF', 700], ['Lê a mensagem', '#333']], [['2 ', '#024DDF', 700], ['c/u monta documento · d apaga', '#333']], [['3 ', '#024DDF', 700], ['PUT events/_doc/211 (upsert)', '#333']], [['4 ', '#024DDF', 700], ['Confirma o offset. Falhou? Retry', '#333']]], { fs: 15, lh: 32 })}
+  ${C(900, 50, 360, 206, [[['DOCUMENTO NO ELASTICSEARCH', '#8FB4FF', 700]], 'PUT events/_doc/211', '{ "name":   "Metallica M72",', '  "artist": "Metallica",', '  "venue":  "Allianz Parque",', '  "city":   "São Paulo",', '  "date":   "2026-11-20" }'], { dark: true, mono: true, fs: 13, lh: 25 })}
+  ${L(240, 256, 240, 360)}
+  ${L(670, 256, 670, 360)}
+  ${L(1080, 256, 1080, 360)}
+  ${I('kafka', 240, 410, 'Kafka', { sub: 'tópico events.changes · ordem garantida' })}
+  ${A(285, 410, 625, 410, { label: 'consome 1 por vez', lx: 455, ly: 385 })}
+  ${I('worker', 670, 410, 'Worker', { sub: 'consumidor do tópico' })}
+  ${A(715, 410, 1035, 410, { color: '#024DDF', label: 'PUT _doc/211', lx: 875, ly: 385 })}
+  ${I('es', 1080, 410, 'Elasticsearch', { sub: 'documento desnormalizado, pronto pra busca' })}
+  <text x="650" y="520" text-anchor="middle" font-size="14" fill="#8A8F9C">Idempotente: a mesma mensagem duas vezes gera o mesmo documento. Reprocessar é seguro.</text>
+`);
+
+// Elasticsearch: analyzer + índice invertido
+DIAG.esindex = () => {
+  const tok = (x, y, t, c = '#024DDF') => `<rect x="${x}" y="${y}" width="${t.length * 8.6 + 18}" height="26" rx="3" fill="#fff" stroke="${c}" stroke-width="1.5"/><text x="${x + 9 + t.length * 4.3}" y="${y + 18}" text-anchor="middle" font-size="13" font-weight="700" fill="${c}" class="mono">${t}</text>`;
+  return svg(`
+  <text x="40" y="34" font-size="13" font-weight="700" fill="#575757" letter-spacing="1">NA INDEXAÇÃO (uma vez por documento, via worker)</text>
+  ${C(40, 50, 290, 96, [[['DOCUMENTO 211', '#575757', 700]], 'name:  "Bruno Mars · 24K Magic"', 'venue: "Allianz Parque"'], { mono: true, fs: 13, lh: 24 })}
+  ${A(330, 98, 385, 98)}
+  ${C(390, 50, 330, 96, [[['ANALYZER', '#575757', 700]], [['tokenizer ', '#024DDF', 700], ['separa por espaço e pontuação', '#333']], [['lowercase ', '#024DDF', 700], ['Mars → mars', '#333']], [['asciifolding ', '#024DDF', 700], ['São → sao', '#333']]], { fs: 13, lh: 21 })}
+  ${A(720, 98, 775, 98)}
+  ${tok(785, 70, 'bruno')}${tok(855, 70, 'mars')}${tok(915, 70, '24k')}${tok(785, 106, 'magic')}${tok(855, 106, 'allianz')}${tok(935, 106, 'parque')}
+  ${A(1010, 98, 1065, 98)}
+  ${C(1070, 40, 190, 230, [[['ÍNDICE INVERTIDO', '#8FB4FF', 700]], [['bruno   → ', '#8FB4FF', 700], ['211, 554', '#E9ECF5']], [['mars    → ', '#8FB4FF', 700], ['211', '#E9ECF5']], [['marte   → ', '#8FB4FF', 700], ['987', '#E9ECF5']], [['magic   → ', '#8FB4FF', 700], ['211', '#E9ECF5']], [['metallica → ', '#8FB4FF', 700], ['105', '#E9ECF5']], [['parque  → ', '#8FB4FF', 700], ['211, 105', '#E9ECF5']], [['termo → lista de docs', '#7E86A0']]], { dark: true, mono: true, fs: 12, lh: 25 })}
+
+  <text x="40" y="300" font-size="13" font-weight="700" fill="#575757" letter-spacing="1">NA BUSCA (a cada requisição, em ms)</text>
+  ${C(40, 316, 290, 70, [[['GET /search?keyword=', '#0E8A4A', 700], ['bruno marz', '#333', 700]], 'match + fuzziness: AUTO'], { mono: true, fs: 13, lh: 24 })}
+  ${A(330, 351, 385, 351, { label: 'mesmo analyzer', lx: 357, ly: 400 })}
+  ${tok(395, 338, 'bruno')}${tok(465, 338, 'marz', '#B3261E')}
+  ${A(540, 351, 595, 351)}
+  ${C(600, 316, 300, 96, [[['FUZZINESS', '#575757', 700]], [['marz → mars ', '#B3261E', 700], ['1 edição (Levenshtein)', '#333']], 'procura termos a até 1 ou 2 letras', 'de distância no índice, não na tabela'], { fs: 13, lh: 21 })}
+  ${A(900, 351, 1125, 278, { label: 'bruno ∩ mars', lx: 1000, ly: 334 })}
+  ${A(1165, 272, 1165, 420, { color: '#0E8A4A' })}
+  ${I('es', 1165, 470, 'Resultado', { s: 54, sub: '12 docs · 38 ms · Postgres nem soube' })}
+`);
+};
+
+// Reserva
+DIAG.reserva = () => svg(`
+  ${I('user', 90, 120, 'User')}
+  ${A(135, 120, 265, 120, { label: 'POST /booking/reserve', lx: 200, ly: 92 })}
+  ${I('gateway', 300, 120, 'API Gateway')}
+  ${A(340, 120, 525, 120)}
+  ${I('server', 570, 120, 'Booking Service')}
+  ${A(610, 105, 875, 95, { color: '#024DDF', label: 'SET ticket:AA12 user:42 EX 420', lx: 745, ly: 70 })}
+  ${I('redis', 920, 95, 'Lock com TTL', { sub: 'Redis · some sozinho em 7 min' })}
+  ${A(610, 140, 880, 270, { color: '#B3261E', d: 'M610 140 Q760 160 880 265', label: "UPDATE status='unavailable'", lx: 760, ly: 215 })}
+  ${I('db', 920, 290, 'Database', { dim: true })}
+  ${X(885, 255, 70, 70)}
+  <text x="1010" y="300" font-size="12" font-weight="700" fill="#B3261E">ninguém desfaz</text>
+  <text x="1010" y="318" font-size="12" font-weight="700" fill="#B3261E">cadeira presa pra sempre</text>
+  ${I('user', 90, 420, 'Outro user')}
+  ${A(135, 420, 265, 420, { label: 'GET /event/1234/seats', lx: 200, ly: 392 })}
+  ${I('gateway', 300, 420, 'API Gateway')}
+  ${A(340, 420, 525, 420)}
+  ${I('server', 570, 420, 'Event Service', { sub: 'renderiza o mapa' })}
+  ${A(610, 440, 758, 476, { color: '#1D2333', label: 'tickets available', lx: 665, ly: 500 })}
+  ${I('db', 800, 478, 'Database', { s: 52, fs: 13 })}
+  ${A(610, 400, 882, 100, { color: '#024DDF', d: 'M610 400 Q720 230 882 102', label: 'quais estão no Redis?', lx: 690, ly: 300 })}
+  ${C(960, 380, 320, 120, [[['A REGRA DO MAPA', '#575757', 700]], [['disponível no banco ', '#333'], ['e', '#333', 700], [' ausente', '#333']], 'no Redis = azul', 'presente no Redis = cinza,', 'alguém está nos 7 minutos'], { fs: 13, lh: 19 })}
+`);
+
+// Compra
+DIAG.compra = () => svg(`
+  ${I('user', 90, 270, 'User', { sub: 'dentro dos 7 min' })}
+  ${A(135, 270, 285, 270, { label: 'POST /booking/confirm', lx: 210, ly: 242 })}
+  ${I('gateway', 320, 270, 'API Gateway')}
+  ${A(360, 270, 565, 270)}
+  ${I('server', 610, 270, 'Booking Service')}
+  ${A(650, 250, 875, 160, { label: 'cobra R$ 450', lx: 760, ly: 185 })}
+  ${I('payment', 920, 150, 'Meio de pagamento', { sub: 'cartão, Pix' })}
+  ${A(880, 180, 655, 275, { color: '#0E8A4A', label: 'webhook: pago', lx: 790, ly: 250 })}
+  ${A(650, 300, 875, 400, { label: "status = 'BOOKED'", lx: 740, ly: 365 })}
+  ${I('db', 920, 410, 'Database', { sub: 'INSERT booking' })}
+  ${A(965, 410, 1115, 410, { color: '#8A8F9C', label: 'DEL ticket:AA12', lx: 1040, ly: 385 })}
+  ${I('redis', 1160, 410, 'Lock liberado', { sub: 'ou expira sozinho' })}
+  ${C(60, 390, 360, 110, [[['A ESCRITA DE VERDADE', '#575757', 700]], 'Acontece aqui, uma vez por ingresso vendido.', '50 mil escritas num show lotado.', 'Nenhum banco sua com isso.'], { fs: 14, lh: 22 })}
+`);
+
+// Fila virtual
+DIAG.fila = () => svg(`
+  ${I('user', 90, 110, 'User 1', { s: 52, fs: 13 })}
+  ${I('user', 90, 220, 'User 2', { s: 52, fs: 13 })}
+  ${I('user', 90, 330, 'User 3', { s: 52, fs: 13 })}
+  <text x="90" y="400" text-anchor="middle" font-size="22" font-weight="800" fill="#1D2333" class="mono">10.000.000</text>
+  <text x="90" y="420" text-anchor="middle" font-size="12" fill="#8A8F9C">10h00, abriu a venda</text>
+  ${A(130, 120, 430, 230, { sw: 3 })}
+  ${A(130, 220, 430, 240, { sw: 3 })}
+  ${A(130, 320, 430, 250, { sw: 3 })}
+  ${I('cloudflare', 480, 240, 'Fila de espera virtual', { s: 80, sub: 'Cloudflare Waiting Room' })}
+  ${C(380, 50, 210, 84, [['token aleatório', '#F38020', 700], ['posição sorteada', '#F38020', 700], ['libera 100 por vez', '#F38020', 700]], { fs: 14, lh: 22 })}
+  ${L(480, 134, 480, 196)}
+  ${A(530, 240, 745, 240, { color: '#024DDF', label: '100 por vez', lx: 640, ly: 215 })}
+  ${I('gateway', 790, 240, 'API Gateway')}
+  ${A(830, 240, 1045, 240, { color: '#024DDF' })}
+  ${I('server', 1090, 240, 'Sua arquitetura', { sub: 'respira' })}
+  ${C(240, 390, 300, 130, [[['A CONTA', '#575757', 700]], [['50.000', '#1D2333', 800], [' ingressos', '#8A8F9C']], [['9.950.000', '#B3261E', 800], [' pessoas saem sem nada,', '#8A8F9C']], [['faça o que fizer', '#8A8F9C']]], { fs: 16, lh: 28 })}
+  ${C(580, 390, 700, 130, [[['O QUE A ALEATORIEDADE RESOLVE', '#575757', 700]], [['Bots. ', '#1D2333', 700], ['F5 às 9h59 não ganha nada: posição sorteada.', '#333']], [['Geolocalização. ', '#1D2333', 700], ['Morar perto do datacenter não vale nada.', '#333']], [['Carga. ', '#1D2333', 700], ['A borda segura 10 milhões. Você vê 100 por vez.', '#333']]], { fs: 15, lh: 28 })}
+`);
+
+// Alta disponibilidade
+DIAG.ha = () => svg(`
+  ${C(20, 40, 300, 124, [[['A CONTA DA DISPONIBILIDADE', '#575757', 700]], [['99,9% ', '#1D2333', 700], ['= 43 min fora por mês', '#333']], [['3 réplicas: ', '#1D2333', 700], ['cai 1, sobram 67%', '#333']], [['Failover do Redis: ', '#1D2333', 700], ['~30 s', '#333']]], { fs: 14, lh: 24 })}
+  ${I('crowd', 70, 270, 'Usuários', { s: 56, fs: 13 })}
+  ${A(105, 270, 195, 270)}
+  ${I('lb', 240, 270, 'Load Balancer', { fs: 14 })}
+  ${A(280, 250, 380, 130, { color: '#024DDF' })}
+  ${A(280, 270, 380, 270, { color: '#024DDF' })}
+  ${A(280, 290, 380, 410, { color: '#024DDF' })}
+  ${I('gateway', 420, 120, 'Gateway 1', { s: 52, fs: 13 })}
+  ${I('gateway', 420, 270, 'Gateway 2', { s: 52, fs: 13 })}
+  ${I('gateway', 420, 420, 'Gateway 3', { s: 52, fs: 13 })}
+  ${A(455, 270, 560, 270)}
+  <rect x="570" y="40" width="230" height="470" rx="10" fill="#F4F6FB" stroke="#B9C3E6" stroke-dasharray="5 4"/>
+  <text x="585" y="64" font-size="11" font-weight="700" fill="#575757" letter-spacing="0.08em">SERVIÇOS × N RÉPLICAS</text>
+  ${I('server', 640, 120, 'Event × 3', { s: 52, fs: 13 })}
+  ${I('server', 740, 120, '', { s: 52 })}
+  ${I('server', 640, 240, 'Search × 3', { s: 52, fs: 13 })}
+  ${I('server', 740, 240, '', { s: 52 })}
+  ${I('server', 640, 360, 'Booking × 3', { s: 52, fs: 13 })}
+  ${I('server', 740, 360, '', { s: 52 })}
+  ${I('worker', 690, 460, 'Worker × 1, vertical', { s: 44, fs: 12 })}
+  ${A(800, 130, 880, 130, { color: '#024DDF' })}
+  ${I('redis', 930, 120, 'Redis Sentinel', { sub: 'cache + lock · failover em ~30 s', fs: 14 })}
+  ${I('redis', 1010, 100, '', { s: 36 })}
+  ${I('redis', 1010, 140, '', { s: 36 })}
+  ${A(800, 270, 880, 270)}
+  ${I('db', 930, 270, 'Primário', { sub: '100 compras/s', fs: 14 })}
+  ${A(975, 270, 1085, 270, { color: '#8A8F9C', label: 'replicação', lx: 1030, ly: 245 })}
+  ${I('db', 1130, 270, 'Read replicas', { sub: 'leitura · lag &lt; 1 s', fs: 14 })}
+  ${I('db', 1200, 250, '', { s: 40 })}
+  ${A(800, 420, 880, 420, { color: '#024DDF' })}
+  ${I('cloud', 930, 420, 'Gerenciado', { sub: 'Elasticsearch, Kafka, fila: o provedor escala', fs: 14 })}
+  ${I('es', 1030, 410, '', { s: 40 })}
+  ${I('kafka', 1080, 410, '', { s: 40 })}
+  ${I('cloudflare', 1130, 410, '', { s: 40 })}
+`);
+
+// Fluxo completo
+DIAG.completo = () => svg(`
+  <rect x="20" y="16" width="1260" height="34" rx="4" fill="#F4F6FB" stroke="#E3E6EE"/>
+  <line x1="40" y1="33" x2="80" y2="33" stroke="#024DDF" stroke-width="3"/><text x="90" y="38" font-size="13" font-weight="600" fill="#333">caminho de leitura (99 de 100)</text>
+  <line x1="360" y1="33" x2="400" y2="33" stroke="#1D2333" stroke-width="3"/><text x="410" y="38" font-size="13" font-weight="600" fill="#333">caminho de escrita (1 de 100)</text>
+  <line x1="660" y1="33" x2="700" y2="33" stroke="#8A8F9C" stroke-width="3" stroke-dasharray="6 5"/><text x="710" y="38" font-size="13" font-weight="600" fill="#333">assíncrono, fora da requisição</text>
+  ${I('crowd', 60, 290, 'Usuários', { s: 52, fs: 13 })}
+  ${A(92, 290, 160, 290, { sw: 3 })}
+  ${I('cloudflare', 200, 290, 'Waiting Room', { s: 56, fs: 13, sub: 'só em evento grande' })}
+  ${A(235, 290, 300, 290)}
+  ${I('lb', 335, 290, 'LB', { s: 52, fs: 13 })}
+  ${A(368, 290, 440, 290)}
+  ${I('gateway', 480, 290, 'API Gateway', { s: 56, fs: 13, sub: 'auth · rate limit' })}
+  ${A(515, 270, 625, 140, { color: '#024DDF' })}
+  ${A(515, 290, 625, 290, { color: '#024DDF' })}
+  ${A(515, 310, 625, 440, { color: '#1D2333' })}
+  ${I('server', 665, 130, 'Event Service', { s: 56, fs: 13 })}
+  ${I('server', 665, 290, 'Search Service', { s: 56, fs: 13 })}
+  ${I('server', 665, 450, 'Booking Service', { s: 56, fs: 13 })}
+  ${A(700, 130, 840, 130, { color: '#024DDF', label: 'hit 99%', lx: 770, ly: 108 })}
+  ${I('redis', 880, 130, 'Cache', { s: 56, fs: 13 })}
+  ${A(915, 130, 1060, 130, { color: '#8A8F9C', label: 'miss', lx: 988, ly: 108 })}
+  ${I('db', 1100, 130, 'Read replica', { s: 56, fs: 13 })}
+  ${A(700, 290, 840, 290, { color: '#024DDF' })}
+  ${I('es', 880, 290, 'Elasticsearch', { s: 56, fs: 13 })}
+  ${A(700, 440, 840, 395, { color: '#1D2333', label: 'lock 7 min', lx: 770, ly: 400 })}
+  ${I('redis', 880, 380, 'Lock TTL', { s: 56, fs: 13 })}
+  ${A(700, 462, 1062, 462, { color: '#1D2333', label: 'BOOKED', lx: 900, ly: 486 })}
+  ${I('db', 1100, 450, 'Primário', { s: 56, fs: 13 })}
+  ${A(665, 480, 665, 520, { color: '#1D2333', sw: 2 })}
+  <text x="740" y="532" text-anchor="middle" font-size="12" fill="#575757">meio de pagamento · webhook</text>
+  ${A(1130, 420, 1160, 160, { color: '#8A8F9C', d: 'M1150 420 Q1245 290 1162 158', label: 'replicação', lx: 1235, ly: 290 })}
+  ${A(1070, 430, 920, 300, { color: '#8A8F9C', d: 'M1070 425 Q1000 330 918 300', label: 'WAL → Debezium → Kafka → worker', lx: 1080, ly: 352 })}
+  ${C(40, 370, 330, 140, [[['ONDE MORA O ESTADO', '#575757', 700]], 'Verdade: Postgres primário.', 'Cópia pra ler rápido: Redis e read replica.', 'Cópia pra buscar: Elasticsearch, via CDC.', 'Reserva temporária: Redis, com prazo.'], { fs: 13, lh: 21 })}
+`);
+
+// ─── Slides ─────────────────────────────────────────────────────
+const slides = [
+  { type: 'cover', group: 'cover' },
+  { type: 'agenda', group: 'cover' },
+
+  // 01 ANTES DE DESENHAR
+  { type: 'divider', group: 'antes', num: '01', label: 'Antes de desenhar',
+    text: 'Toda arquitetura existe pra atender requisitos. Sem requisito escrito, não tem o que desenhar.' },
+
+  { type: 'ask', group: 'antes', beat: 1, q: 'O que o sistema precisa fazer, e como precisa se comportar?' },
+
+  { type: 'hook', group: 'antes', beat: 1,
+    title: 'Você abre o Ticketmaster num dia de Metallica. Clica em 20 shows, pesquisa 5 vezes e compra 1 ingresso.',
+    sub: 'O que esse comportamento diz pro sistema? Conte leituras e escritas.',
+    tags: ['requisitos funcionais', 'requisitos não funcionais', 'leitura 100 : 1', '10 milhões simultâneos'] },
+
+  { type: 'reqs', group: 'antes', beat: 1, done: [],
+    title: 'Os requisitos que o desenho precisa atender',
+    note: 'Funcional é o que o sistema faz. Não funcional é como ele faz. Voltamos nessa lista no fim de cada seção.' },
+
+  { type: 'list', group: 'antes', beat: 1,
+    title: 'Por que a escrita não assusta aqui',
+    items: [
+      { kw: 'Escrita só acontece na compra.', m: '1 em 26 ações', text: 'Clicar, abrir, pesquisar, olhar o mapa de assentos: tudo leitura.' },
+      { kw: 'Ingressos são finitos.', m: '~100 escritas/s', text: 'Um show lotado no Allianz Parque são 45 mil escritas. Não 10 milhões.' },
+      { kw: 'Leitura é o problema.', m: '667 mil leituras/s', text: '10 milhões × 20 cliques em 5 minutos. Mais 167 mil buscas por segundo.' },
+      { kw: 'Consequência: pula a estimativa de armazenamento.', text: 'No YouTube e no encurtador de URL (100 milhões de URLs por dia) ela dimensiona o banco. Aqui não muda nada.' },
+    ] },
+
+  { type: 'ask', group: 'antes', beat: 2, q: 'Quais entidades existem num show?' },
+
+  { type: 'hook', group: 'antes', beat: 2,
+    title: 'Desenhe as tabelas de um show no Allianz Parque: 45 mil cadeiras, 3 setores, 1 artista.',
+    sub: 'Quais entidades você precisa, e qual relação entre elas?',
+    tags: ['event', 'venue', 'seat map', 'ticket', 'booking', 'acid'] },
+
+  { type: 'arch', group: 'antes', beat: 2, title: 'Entidades principais', diag: 'entidades' },
+
+  { type: 'ask', group: 'antes', beat: 2, q: 'Qual banco a gente escolhe, e por quê?' },
+
+  { type: 'hook', group: 'antes', beat: 2,
+    title: 'Entidades no quadro. 45 mil tickets por show, 50 mil compras em 10 minutos, 10 milhões de pessoas lendo.',
+    sub: 'Qual banco você sobe primeiro, e por quê? Defenda com um requisito, não com familiaridade.',
+    tags: ['postgres', 'mysql', 'mongodb', 'cassandra', 'dynamodb'] },
+
+  { type: 'dbtable', group: 'antes', beat: 2,
+    title: 'Candidatos a banco',
+    criteria: ['Relações e JOIN', 'ACID multi-linha', 'Escala de escrita', 'Busca inteligente'],
+    dbs: [
+      { name: 'Postgres', pick: true, cells: [['ok', 'nativo'], ['ok', 'transação'], ['mid', 'vertical + réplicas'], ['mid', 'FTS básico']] },
+      { name: 'MySQL', cells: [['ok', 'nativo'], ['ok', 'InnoDB'], ['mid', 'vertical + réplicas'], ['no', 'fraco']] },
+      { name: 'MongoDB', cells: [['mid', '$lookup'], ['mid', 'com custo'], ['ok', 'sharding'], ['mid', 'simples']] },
+      { name: 'Cassandra', cells: [['no', 'modela por query'], ['no', 'eventual'], ['ok', 'linear'], ['no', 'não tem']] },
+      { name: 'DynamoDB', cells: [['no', 'single-table'], ['mid', '100 itens'], ['ok', 'por partição'], ['no', 'não tem']] },
+    ] },
+
+  { type: 'dbwhy', group: 'antes', beat: 2,
+    title: 'Escrita não é o gargalo. Relação e ACID são.',
+    need: { label: 'Ticketmaster no pico', text: '~100 escritas/s', value: 100 },
+    rows: [
+      { label: 'Postgres, 1 nó', value: 20000, text: '~20 mil/s' },
+      { label: 'MongoDB, 1 nó', value: 20000, text: '~20 mil/s' },
+      { label: 'Cassandra, por nó', value: 15000, text: '~15 mil/s × N' },
+    ],
+    note: 'Ordem de grandeza (pgbench, YCSB). Qualquer candidato tem 100x de folga.',
+    verdict: [
+      { kw: 'Relacional de verdade.', text: 'event, venue, ticket, booking, user. JOIN nativo.' },
+      { kw: 'A letra C do ACID.', text: 'INSERT em booking + UPDATE em ticket na mesma transação. Última barreira contra vender duas vezes.' },
+      { kw: 'Busca inteligente ninguém resolve sozinho.', text: 'Ganha ferramenta própria na seção Leitura.' },
+    ] },
+
+  // 02 LEITURA
+  { type: 'divider', group: 'leitura', num: '02', label: 'Leitura',
+    text: 'Noventa e nove de cada cem requisições só querem olhar. O desenho começa por elas.' },
+
+  { type: 'ask', group: 'leitura', beat: 3, q: 'Como o front fala com três serviços?' },
+
+  { type: 'hook', group: 'leitura', beat: 3,
+    title: 'O front precisa falar com evento, busca e reserva. Três serviços, três URLs, três autenticações?',
+    sub: 'Qual é a única porta de entrada, e o que ela faz antes de encaminhar?',
+    tags: ['microsserviços', 'api gateway', 'roteamento', 'rate limiting', 'endpoints'] },
+
+  { type: 'compare3', group: 'leitura', beat: 3,
+    title: 'Monolito, monolito modular ou microsserviços?',
+    cards: [
+      { tag: 'Onde quase tudo começa', title: 'Monolito', points: [
+        'Um processo, um deploy, um banco.',
+        'Use quando: time pequeno, produto ainda se descobrindo.',
+        'Aqui dói: o pico da reserva derruba a listagem junto.',
+      ], metric: { v: '1 processo', l: '667 mil leituras/s e 100 compras/s disputam a mesma CPU.' } },
+      { tag: 'O meio do caminho', title: 'Monolito modular', points: [
+        'Mesmo deploy, módulos com fronteira clara.',
+        'Use quando: quer domínios separados sem pagar rede e gateway.',
+        'Aqui dói: ainda escala em bloco.',
+      ], metric: { v: '100%', l: 'do código sobe em cada réplica, pra atender 1 módulo.' } },
+      { tag: 'Escolhido aqui', title: 'Microsserviços', points: [
+        'Event, Search e Booking como processos separados.',
+        'Por quê: escalam diferente, falham diferente, mudam em ritmos diferentes.',
+        'O preço: gateway, rede, observabilidade, consistência entre serviços.',
+      ], metric: { v: '6.700 : 1', l: 'Event recebe 667 mil req/s. Booking, 100. Cada um com sua escala.' } },
+    ] },
+
+  { type: 'compare3', group: 'leitura', beat: 3,
+    title: 'Microsserviços, orientada a eventos ou arquitetura "normal"?',
+    cards: [
+      { tag: 'Request / response', title: 'Arquitetura normal', points: [
+        'Front chama API, API chama banco. Tudo espera.',
+        'Use quando: toda ação precisa de resposta agora e cabe num banco só.',
+        'Aqui dói: busca, listagem e reserva no mesmo caminho.',
+      ], metric: { v: '1 banco', l: 'recebe 667 mil leituras/s, 167 mil buscas/s e 100 compras/s.' } },
+      { tag: 'Mensagens em vez de chamadas', title: 'Orientada a eventos', points: [
+        'Quem muda publica. Quem precisa saber, assina. Ninguém espera.',
+        'Use quando: o consumidor pode chegar atrasado e o produtor não deve conhecê-lo.',
+        'Aqui dói: quem clica em comprar precisa de sim ou não agora.',
+      ], metric: { v: '~300 ms', l: 'de atraso até o consumidor ver a mudança. No último assento, é venda dupla.' } },
+      { tag: 'Escolhido aqui', title: 'Microsserviços + eventos onde cabe', points: [
+        'Serviços por domínio, cada um com seu banco e sua escala.',
+        'Usuário esperando: chamada síncrona (gateway → serviço).',
+        'Sistema atualizando sistema: evento (Postgres → Kafka → Elasticsearch).',
+      ], metric: { v: '200 ms · 300 ms', l: 'Compra responde em 200 ms. Busca enxerga a mudança 300 ms depois.' } },
+    ] },
+
+  { type: 'list', group: 'leitura', beat: 3,
+    title: 'Síncrono ou evento? A regra que o desenho vai seguir',
+    items: [
+      { kw: 'Alguém esperando: chamada síncrona.', m: 'resposta em 200 ms', text: 'GET /event, POST /booking/reserve. Precisa de sim ou não agora.' },
+      { kw: 'Sistema atualizando sistema: evento.', m: 'atraso de 300 ms', text: 'Postgres mudou, Elasticsearch precisa saber. Pode chegar 300 ms depois.' },
+      { kw: 'Evento desacopla.', m: '0 linhas mudadas', text: 'O Event Service não sabe que o Elasticsearch existe. Novo consumidor só assina o tópico.' },
+      { kw: 'Evento custa consistência eventual.', m: '300 ms sem a verdade', text: 'Pra busca, aceitável. Pra vender o último assento, não.' },
+    ] },
+
+  { type: 'code', group: 'leitura', beat: 3,
+    title: 'Os endpoints da API',
+    code: [
+      '<span class="com"># visualizar</span>',
+      '<span class="kw">GET</span>  <span class="path">/</span>                         <span class="com"># lista de eventos, como a home do site</span>',
+      '<span class="kw">GET</span>  <span class="path">/event/{id}</span>               <span class="com"># um evento, seu venue e seus tickets</span>',
+      '',
+      '<span class="com"># pesquisar</span>',
+      '<span class="kw">GET</span>  <span class="path">/search</span>?keyword=<span class="str">bruno mars</span>&amp;startDate=<span class="str">2026-11-20</span>&amp;endDate=<span class="str">2026-12-31</span>',
+      '',
+      '<span class="com"># comprar, em dois passos</span>',
+      '<span class="kw">POST</span> <span class="path">/booking/reserve</span>          <span class="com"># { ticketId }        segura o assento por 7 min</span>',
+      '<span class="kw">POST</span> <span class="path">/booking/confirm</span>          <span class="com"># { bookingId, payment }  efetiva a compra</span>',
+      '',
+      '<span class="com"># só admin</span>',
+      '<span class="kw">POST</span> <span class="path">/event</span>   <span class="kw">PUT</span> <span class="path">/event/{id}</span>   <span class="kw">DELETE</span> <span class="path">/event/{id}</span>',
+    ],
+    notes: [
+      { k: 'Por que dois POST na compra', v: 'Reservar e pagar são momentos diferentes. Entre eles existem 7 minutos e uma desistência possível.' },
+      { k: 'Por que GET / e não /events', v: 'O site real lista os eventos na raiz do domínio. O desenho copia o produto.' },
+      { k: 'Não precisa ser perfeito', v: 'É um norte pra desenhar os componentes. O detalhe do contrato vem depois.' },
+    ] },
+
+  { type: 'arch', group: 'leitura', beat: 3, title: 'Arquitetura inicial: a primeira requisição', diag: 'inicial' },
+
+  { type: 'ask', group: 'leitura', beat: 4, q: 'Como evitamos sobrecarregar o banco?' },
+
+  { type: 'hook', group: 'leitura', beat: 4,
+    title: '10 milhões de pessoas clicam no mesmo show nos primeiros 5 minutos.',
+    sub: 'Quantas vezes o banco precisa responder essa pergunta?',
+    tags: ['cache-aside', 'redis', 'memória vs disco', 'cache hit', 'ttl'] },
+
+  { type: 'arch', group: 'leitura', beat: 4, title: 'Camada de cache: a primeira pessoa paga, as outras pegam de graça', diag: 'cache' },
+
+  { type: 'list', group: 'leitura', beat: 4,
+    title: 'Por que não escalar o banco primeiro',
+    items: [
+      { kw: 'Escalar banco é a opção mais cara.', m: '~67 réplicas', text: 'A ~10 mil leituras/s por nó, 667 mil/s pedem 67 réplicas. Antes, esgote o barato.' },
+      { kw: 'Cache responde da memória.', m: '0,5 ms × 5 ms', text: 'Redis devolve em 0,5 ms. O SELECT no Postgres leva 5 ms. Um nó de Redis: 100 mil GETs/s.' },
+      { kw: 'Uma requisição paga o banco.', m: 'hit de 99%', text: '667 mil leituras/s viram 6,7 mil/s no banco. O resto ele nem fica sabendo.' },
+      { kw: 'Dado de evento muda pouco.', m: 'TTL de 5 min', text: 'Nome, data, local, artista. No pior caso, 5 minutos desatualizado.' },
+    ] },
+
+  { type: 'reqs', group: 'leitura', beat: 4, done: ['ver', 'cem'],
+    title: 'Dois requisitos resolvidos',
+    note: 'Visualizar eventos e a proporção 100 : 1. O cache vale pra arquitetura inteira, não só pra listagem.' },
+
+  { type: 'ask', group: 'leitura', beat: 5, q: 'Como fazemos uma busca inteligente?' },
+
+  { type: 'hook', group: 'leitura', beat: 5,
+    title: 'Alguém digita "bruno marz" na busca. Seu SELECT com LIKE devolve o quê, e quanto tempo demora com 2 milhões de eventos?',
+    sub: 'Pense no que o banco precisa varrer pra responder.',
+    tags: ['table scan', 'full text search', 'tokenização', 'índice invertido', 'elasticsearch'] },
+
+  { type: 'search', group: 'leitura', beat: 5,
+    title: 'O que o requisito pede' },
+
+  { type: 'compare3', group: 'leitura', beat: 5,
+    title: 'Três jeitos de achar "bruno marz"',
+    cards: [
+      { tag: 'Antipadrão em escala', title: "LIKE '%bruno marz%'", strike: true, points: [
+        'Table scan: varre a tabela inteira a cada pesquisa.',
+        'Não tolera erro: "marz" não acha "Mars".',
+        '"casa" não acha "casinha" nem "casarão".',
+      ], metric: { v: '~2 s', l: 'por busca, varrendo 2 milhões de linhas. Vezes 167 mil buscas/s.' } },
+      { tag: 'Suficiente pra maioria', title: 'Full Text Search do Postgres', points: [
+        'Tokeniza cada linha e monta um índice invertido.',
+        'Palavra → linhas: "bruno" → [1, 4], "mars" → [1].',
+        'Fuzzy e autocomplete básicos. Não é o foco dele.',
+      ], metric: { v: '~50 ms', l: 'com índice GIN. Mas as 167 mil buscas/s caem no banco que vende o ingresso.' } },
+      { tag: 'Escolhido aqui', title: 'Elasticsearch', points: [
+        'Banco de documentos que virou motor de busca.',
+        'Erro de digitação, similaridade, autocomplete, prontos.',
+        'Resolve fuzzy e os 500 ms de uma vez.',
+      ], metric: { v: '38 ms', l: 'pra achar "bruno marz" em 2 milhões de documentos. O requisito pede 500 ms.' } },
+    ] },
+
+  { type: 'invidx', group: 'leitura', beat: 5,
+    title: 'Índice invertido: a última página do livro',
+    rows: [[1, 'Bruno Mars live show'], [2, 'Metallica M72'], [3, 'Show de Natal'], [4, 'Bruno e Marrone'], [5, 'Best of Blues live']],
+    index: [['bruno', [1, 4]], ['mars', [1]], ['live', [1, 5]], ['show', [1, 3]], ['metallica', [2]]],
+    query: ['bruno', 'mars'], hit: 1 },
+
+  { type: 'arch', group: 'leitura', beat: 5, title: 'Search Service: busca sai do banco', diag: 'busca' },
+
+  { type: 'ask', group: 'leitura', beat: 6, q: 'Como o Elasticsearch fica em dia com o Postgres?' },
+
+  { type: 'hook', group: 'leitura', beat: 6,
+    title: 'A fonte da verdade é o Postgres. O Elasticsearch acabou de subir vazio.',
+    sub: 'Como ele fica em dia com cada evento criado, alterado ou removido, sem ninguém fazer SELECT no banco?',
+    tags: ['cdc', 'write-ahead log', 'debezium', 'kafka', 'worker'] },
+
+  { type: 'arch', group: 'leitura', beat: 6, title: 'Change Data Capture: o log do banco vira fila', diag: 'cdc' },
+
+  { type: 'arch', group: 'leitura', beat: 6, title: 'O que chega no Kafka e o que o worker faz com isso', diag: 'cdcmsg' },
+
+  { type: 'list', group: 'leitura', beat: 6,
+    title: 'Por que o Event Service não grava no Elasticsearch direto',
+    items: [
+      { kw: 'Duas escritas, zero transação.', m: '2 mil shows invisíveis', text: 'Gravou no Postgres, caiu antes do Elasticsearch. Com 0,1% de falha em 2 milhões de eventos, 2 mil somem da busca.' },
+      { kw: 'A ordem se perde.', m: '5 ms de diferença', text: 'Dois UPDATEs paralelos chegam invertidos. O WAL tem uma ordem só.' },
+      { kw: 'Acopla o evento à busca.', m: '3 consumidores, 0 writes', text: 'Cada consumidor novo seria mais um write no Event Service. Com CDC, assina o tópico.' },
+      { kw: 'Reprocessar é de graça.', m: '2 milhões em ~10 min', text: 'Zera o Elasticsearch, volta o offset do Kafka, o worker reindexa tudo.' },
+    ] },
+
+  { type: 'arch', group: 'leitura', beat: 6, title: 'Como o Elasticsearch acha "bruno marz" em 38 ms', diag: 'esindex' },
+
+  { type: 'reqs', group: 'leitura', beat: 6, done: ['ver', 'cem', 'buscar', 'fuzzy', 'lat'],
+    title: 'Leitura fechada',
+    note: 'Pesquisa, tolerância a erro e latência abaixo de 500 ms saem juntas com o Elasticsearch alimentado por CDC.' },
+
+  // 03 COMPRA
+  { type: 'divider', group: 'compra', num: '03', label: 'Compra',
+    text: 'Um clique no assento. Sete minutos. Dois usuários, um ingresso.' },
+
+  { type: 'ask', group: 'compra', beat: 7, q: 'Como seguramos um assento sem travar o banco?' },
+
+  { type: 'hook', group: 'compra', beat: 7,
+    title: 'Você clica na cadeira AA-12 e fecha a aba sem pagar. O sistema fez UPDATE status = indisponível no banco.',
+    sub: 'O que acontece com a AA-12? Pense em quem desfaz a reserva.',
+    tags: ['lock', 'ttl', 'redis', 'race condition', 'webhook'] },
+
+  { type: 'seats', group: 'compra', beat: 7,
+    title: 'O que o produto faz: 7 minutos e a cadeira volta sozinha' },
+
+  { type: 'compare3', group: 'compra', beat: 7,
+    title: 'Três jeitos de segurar um assento',
+    cards: [
+      { tag: 'Intuição 1', title: 'UPDATE direto no banco', strike: true, points: [
+        'Cadeira vira indisponível na hora.',
+        'Usuário desiste, fecha a aba, desliga o PC.',
+        'Ninguém desfaz. A cadeira fica presa pra sempre.',
+      ], metric: { v: '13.500', l: 'cadeiras presas num show de 45 mil, se 30% dos cliques desistem.' } },
+      { tag: 'Intuição 2', title: 'Cron job varrendo o banco', points: [
+        'De tempos em tempos, um job procura reservas velhas e libera.',
+        'Funciona. Não está errado.',
+        'Bate no banco o tempo todo, justo o que estamos evitando.',
+      ], metric: { v: '1.440', l: 'varreduras por dia (1 por minuto), com ou sem reserva vencida.' } },
+      { tag: 'Escolhido aqui', title: 'Chave no Redis com TTL', points: [
+        'SET ticket:AA12 user:42 EX 420. Sete minutos.',
+        'O Redis apaga sozinho. Nenhum job, nenhum UPDATE.',
+        'Se o Redis cair: experiência ruim por um instante, mas o banco não deixa vender duas vezes.',
+      ], metric: { v: '0,5 ms', l: 'por lock. 420 s depois, a chave some sem ninguém pedir.' } },
+    ] },
+
+  { type: 'arch', group: 'compra', beat: 7, title: 'Reservar: lock no Redis, nunca no banco', diag: 'reserva' },
+  { type: 'arch', group: 'compra', beat: 7, title: 'Pagar: a única escrita de verdade', diag: 'compra' },
+
+  { type: 'ask', group: 'compra', beat: 8, q: 'Como atendemos 10 milhões com 50 mil ingressos?' },
+
+  { type: 'hook', group: 'compra', beat: 8,
+    title: 'São 10 milhões de pessoas e 50 mil ingressos. 9.950.000 vão sair sem nada.',
+    sub: 'Por que você construiria capacidade pra atender todas elas? Pense no gargalo como escolha.',
+    tags: ['fila de espera virtual', 'waiting room', 'bots', 'geolocalização', 'aleatoriedade'] },
+
+  { type: 'queue', group: 'compra', beat: 8,
+    title: 'A tela que todo mundo odeia' },
+
+  { type: 'arch', group: 'compra', beat: 8, title: 'Fila de espera virtual: a borda segura a multidão', diag: 'fila' },
+
+  { type: 'reqs', group: 'compra', beat: 8, done: ['ver', 'cem', 'buscar', 'fuzzy', 'lat', 'comprar', 'assento', 'dez', 'bots'],
+    title: 'Compra fechada',
+    note: 'Três requisitos não funcionais caíram com uma única peça: a fila virtual. Sobrou um.' },
+
+  // 04 PRODUÇÃO
+  { type: 'divider', group: 'prod', num: '04', label: 'Produção',
+    text: 'Falta um requisito. E falta o desenho inteiro numa folha só.' },
+
+  { type: 'ask', group: 'prod', beat: 9, q: 'O que acontece quando uma peça cai?' },
+
+  { type: 'hook', group: 'prod', beat: 9,
+    title: 'Sexta, 10h, abre a venda. O Redis que guarda as reservas cai por 40 segundos.',
+    sub: 'O que o usuário vê, e o que o banco impede? Separe experiência ruim de dado errado.',
+    tags: ['load balancer', 'réplicas', 'redis sentinel', 'read replica', 'escala vertical'] },
+
+  { type: 'arch', group: 'prod', beat: 9, title: 'Alta disponibilidade: nenhuma caixa sozinha', diag: 'ha' },
+
+  { type: 'reqs', group: 'prod', beat: 9, done: ['ver', 'cem', 'buscar', 'fuzzy', 'lat', 'comprar', 'assento', 'dez', 'bots', 'ha'],
+    title: 'Dez de dez',
+    note: 'Cada requisito apontou pra uma peça. Nenhuma peça entrou sem requisito.' },
+
+  { type: 'hookBig', group: 'prod', beat: 10,
+    title: 'Request entra. Desenha CADA camada que ela atravessa, na leitura e na compra.',
+    sub: 'Caminho de leitura e caminho de escrita são diferentes. Diga onde cada um termina.' },
+
+  { type: 'arch', group: 'prod', beat: 10, title: 'O fluxo completo', diag: 'completo', tall: true },
+
+  { type: 'hookBig', group: 'prod', beat: 11,
+    title: 'Pra cada caixa do desenho, qual serviço gerenciado da AWS?',
+    sub: 'O perfil de carga escolhe, não a familiaridade. Diga o que muda se escolher errado.' },
+
+  { type: 'aws', group: 'prod', beat: 11,
+    title: 'AWS: managed services por camada',
+    rows: [
+      { box: 'Fila de espera virtual', aws: 'CloudFront + Virtual Waiting Room on AWS (ou Cloudflare)', why: 'Multidão para na borda: 10 milhões entram, 100 por vez passam.' },
+      { box: 'Load balancer', aws: 'Application Load Balancer', why: 'Health check a cada 10 s tira réplica doente da rota.' },
+      { box: 'API Gateway', aws: 'Amazon API Gateway', why: 'Auth e throttling (ex.: 10 req/s por usuário) sem servidor pra cuidar.' },
+      { box: 'Event, Search, Booking', aws: 'ECS Fargate com auto scaling', why: 'Sempre de pé, sem EC2. Lambda a 667 mil req/s: ~US$ 480/h só de invocação.' },
+      { box: 'Cache e lock', aws: 'ElastiCache for Redis, Multi-AZ', why: 'Failover automático em menos de 1 min, no lugar do Sentinel.' },
+      { box: 'Banco', aws: 'RDS for PostgreSQL, Multi-AZ + read replicas', why: 'Primário recebe 100 compras/s, réplicas os 6,7 mil misses/s. Failover em 1 a 2 min.' },
+      { box: 'Busca', aws: 'Amazon OpenSearch Service', why: 'Elasticsearch gerenciado: 167 mil buscas/s, 38 ms cada.' },
+      { box: 'CDC', aws: 'MSK + MSK Connect com Debezium', why: 'Kafka gerenciado lendo o WAL do RDS, atraso abaixo de 1 s. Worker pode ser Lambda.' },
+      { box: 'Pagamento', aws: 'Provedor externo + webhook no API Gateway', why: 'Ninguém reimplementa cartão e Pix. Pico de ~100 webhooks/s.' },
+    ] },
+
+  { type: 'closing', group: 'fim' },
+];
+
+
+// ─── Capas de evento ─────────────────────────────────────────────
+// Banner tipográfico autocontido. Se existir ticketmaster/<slug>.jpg ao lado do
+// deck, a imagem cobre o banner; se não existir, o onerror remove o <img>.
+const POSTERS = {
+  doomsday: { kicker: 'Marvel Studios', title: 'Avengers', big: 'Doomsday', meta: 'Estreia · 18 de dezembro', pos: 'center 18%', bg: 'radial-gradient(ellipse at 30% 20%, #2A4A3A 0%, #0B0B0D 55%), linear-gradient(160deg, #141A17 0%, #050505 100%)', accent: '#C9A227', ink: '#F4F4F5' },
+  metallica: { kicker: 'M72 World Tour', title: 'Metallica', big: 'M72', meta: 'Allianz Parque · 14 de março', bg: 'linear-gradient(160deg, #1A1A1A 0%, #000 100%)', accent: '#F4F4F5', ink: '#F4F4F5' },
+  brunomars: { kicker: 'The Romantic Tour', title: 'Bruno Mars', big: '24K', meta: 'Allianz Parque · 14 de março', bg: 'linear-gradient(160deg, #6B1F8A 0%, #C2185B 55%, #F2994A 100%)', accent: '#FFD28A', ink: '#fff' },
+  blues: { kicker: 'Parque Ibirapuera', title: 'Best of Blues', big: '& Rock', meta: '20, 21 e 22 de novembro', bg: 'linear-gradient(160deg, #0A2A6B 0%, #024DDF 60%, #5B8DEF 100%)', accent: '#fff', ink: '#fff' },
+  volei: { kicker: 'Mundial de Clubes', title: 'Vôlei', big: 'Feminino', meta: 'Ginásio do Ibirapuera', bg: 'linear-gradient(160deg, #0E8A4A 0%, #063D22 100%)', accent: '#CFF5DE', ink: '#fff' },
+};
+function poster(slug, opts = {}) {
+  const p = POSTERS[slug];
+  const size = opts.size || 'md';
+  const bigFs = { xs: 20, sm: 34, md: 56, lg: 92 }[size];
+  const titleFs = { xs: 9, sm: 13, md: 18, lg: 26 }[size];
+  const pad = { xs: 8, sm: 12, md: 18, lg: 32 }[size];
+  const showMeta = size !== 'xs';
+  return `
+    <div class="relative overflow-hidden ${opts.cls || ''}" style="background:${p.bg}; ${opts.style || ''}">
+      <img src="ticketmaster/${slug}.jpg" alt="" class="absolute inset-0 w-full h-full object-cover" style="object-position:${p.pos || 'center'}" onerror="this.remove()" ${p.plain ? `onload="this.nextElementSibling.style.display='none'"` : ''}/>
+      <div class="absolute inset-0 flex flex-col justify-end" style="padding:${pad}px; background:linear-gradient(180deg, rgba(0,0,0,0.05) 0%, rgba(0,0,0,0.25) 45%, rgba(0,0,0,0.78) 100%)">
+        ${showMeta ? `<div class="uppercase tracking-[0.22em] font-semibold" style="font-size:${titleFs - 4}px; color:${p.accent}">${p.kicker}</div>` : ''}
+        <div class="font-semibold leading-none" style="font-size:${titleFs}px; color:${p.ink}; margin-top:4px">${p.title}</div>
+        <div class="font-black uppercase leading-[0.9]" style="font-size:${bigFs}px; color:${p.ink}; letter-spacing:-0.03em">${p.big}</div>
+        ${showMeta ? `<div class="mono mt-2" style="font-size:${titleFs - 5}px; color:${p.accent}">${p.meta}</div>` : ''}
+      </div>
+      ${opts.badge ? `<span class="badge absolute" style="top:${pad}px; right:${pad}px; background:#fff; color:#000">${opts.badge}</span>` : ''}
+    </div>`;
+}
+
+// ─── Layout: header azul, footer ─────────────────────────────────
+function bar(group, beat) {
+  const g = GROUP[group];
+  return `
+    <div class="tm-bar absolute top-0 left-0 right-0 px-14 flex items-center justify-between z-30">
+      <span class="wordmark anim">ticketmaster</span>
+      <div class="flex items-center gap-4 text-[14px] font-medium anim delay-1">
+        <span class="opacity-90">${g.num ? g.num + ' · ' : ''}${g.name}</span>
+        ${beat !== undefined ? `<span class="chip">Beat ${String(beat).padStart(2, '0')}</span>` : ''}
+      </div>
+    </div>`;
+}
+function foot(group) {
+  return `
+    <div class="absolute bottom-0 left-0 right-0 px-14 py-3 flex justify-between items-center text-[12px] z-30" style="color:#8A8F9C; border-top:1px solid var(--hair)">
+      <span>Academy Fellow · System Design</span>
+      <span>Baseado em "Arquitetando o Ticketmaster na prática", Renato Augusto</span>
+    </div>`;
+}
+function tags(list) {
+  return `<div class="stagger flex flex-wrap gap-2">${list.map(t => `<span class="badge outline">${t}</span>`).join('')}</div>`;
+}
+function wrap(group, beat, inner, opts = {}) {
+  return `
+    <section class="slide w-full h-full overflow-hidden" data-group="${group}">
+      ${bar(group, beat)}
+      <div class="absolute left-0 right-0 px-14 ${opts.pad || 'pt-[100px] pb-[60px]'} top-0 bottom-0 flex flex-col">${inner}</div>
+      ${foot(group)}
+    </section>`;
+}
+
+// ─── Renderers ──────────────────────────────────────────────────
+function r_cover(s) {
+  return `
+    <section class="slide w-full h-full overflow-hidden" data-group="cover">
+      <div class="tm-bar absolute top-0 left-0 right-0 px-14 flex items-center justify-between z-30" style="height:72px">
+        <span class="wordmark anim">ticketmaster</span>
+        <div class="flex items-center gap-7 text-[15px] font-medium anim delay-1"><span>Suporte ao Fã</span><span>Entrar / Cadastre-se</span></div>
+      </div>
+      <div class="absolute left-0 right-0 top-[72px] px-14 py-6 flex justify-center anim delay-1" style="background: var(--blue)">
+        <div class="flex w-[820px] bg-white rounded-[3px] overflow-hidden" style="border:1px solid #CDD2DD">
+          <div class="flex-grow px-5 py-3 text-[15px]" style="color:#575757">system design · ticketmaster · 90 min</div>
+          <div class="tm-btn" style="border-radius:0">Pesquisar</div>
+        </div>
+      </div>
+      <div class="absolute left-14 right-14 top-[170px] flex gap-12 items-start">
+        <div class="flex-grow flex flex-col gap-4 pt-0">
+          <div class="flex items-center gap-3 anim delay-1">
+            <span class="badge blue">Aula ao vivo</span>
+            <span class="text-[14px]" style="color:#575757">Academy Fellow · System Design · 11 beats</span>
+          </div>
+          <h1 class="text-[80px] leading-[0.96] font-extrabold anim delay-2" style="color:var(--ink); letter-spacing:-0.02em">Arquitetando<br/>o <span style="color:var(--blue)">Ticketmaster</span></h1>
+          <p class="text-[24px] leading-snug font-medium max-w-[820px] anim delay-3" style="color:#575757">10 milhões de pessoas, 50 mil ingressos, e nenhum assento vendido duas vezes.</p>
+          <div class="mt-2">
+            <div class="flex items-center justify-between mb-3 anim delay-3"><span class="text-[20px] font-bold">Em alta hoje</span><span class="text-[13px]" style="color:var(--blue)">Ver mais</span></div>
+            <div class="grid grid-cols-3 gap-4 stagger">
+              ${[['metallica', 'Metallica · M72', 'São Paulo | 14 de março'], ['brunomars', 'Bruno Mars', 'São Paulo | 14 de março'], ['blues', 'Best of Blues and Rock', 'São Paulo | 20 a 22 de novembro']].map(([slug, name, meta]) => `
+                <div class="ev-card">
+                  ${poster(slug, { size: 'sm', style: 'height:118px' })}
+                  <div class="body flex flex-col gap-1" style="padding:12px 14px">
+                    <div class="text-[16px] font-bold leading-tight">${name}</div>
+                    <div class="text-[12px]" style="color:#575757">${meta}</div>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="ev-card w-[520px] shrink-0 anim delay-3">
+          <div class="strip">Cinemark Eldorado · São Paulo</div>
+          ${poster('doomsday', { size: 'md', style: 'height:300px', badge: 'Pré-venda aberta' })}
+          <div class="body flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <div class="text-[24px] font-bold leading-tight">Avengers: Doomsday</div>
+              <span class="badge outline">Sessão 20h</span>
+            </div>
+            <div class="text-[15px]" style="color:#575757">18 de dezembro | Múltiplas sessões | a partir de <span class="mono font-bold" style="color:var(--ink)">R$ 48,00</span></div>
+            <div class="mt-1 flex gap-3"><span class="tm-btn">Comprar ingressos</span><span class="text-[13px] self-center" style="color:#8A8F9C">4.812 pessoas olhando agora</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="absolute left-0 right-0 bottom-0 h-[150px] flex items-center justify-between px-14 anim delay-4" style="background: var(--black)">
+        <div class="text-white text-[34px] font-extrabold tracking-wide" style="font-family:'JetBrains Mono',monospace">[ AULA ABERTA ]</div>
+        <div class="flex items-center gap-6">
+          <span class="badge" style="background:#fff;color:#000">Ingressos esgotados</span>
+          <span class="text-[13px] uppercase tracking-[0.2em]" style="color:#8A8F9C">Baseado no vídeo de Renato Augusto</span>
+        </div>
+      </div>
+    </section>`;
+}
+
+function r_agenda(s) {
+  const secs = [
+    { num: '01', name: 'Antes de desenhar', beats: 'Beats 1 e 2', sub: 'Requisitos, entidades e a escolha do banco', venue: 'Requisitos', poster: 'metallica' },
+    { num: '02', name: 'Leitura', beats: 'Beats 3 a 6', sub: 'Gateway, cache, busca e CDC', venue: '99 de cada 100 requisições', poster: 'brunomars' },
+    { num: '03', name: 'Compra', beats: 'Beats 7 e 8', sub: 'Lock com TTL, pagamento e fila virtual', venue: 'A 1 de 100', poster: 'doomsday' },
+    { num: '04', name: 'Produção', beats: 'Beats 9 a 11', sub: 'Alta disponibilidade, fluxo completo e AWS', venue: 'O desenho inteiro', poster: 'blues' },
+  ];
+  return wrap('cover', undefined, `
+    <div class="flex items-end justify-between mb-8">
+      <h2 class="text-[44px] font-bold anim">Hoje</h2>
+      <span class="tm-btn anim delay-1" style="padding:8px 16px">Ver mais</span>
+    </div>
+    <div class="grid grid-cols-4 gap-6 stagger">
+      ${secs.map(x => `
+        <div class="ev-card">
+          <div class="strip">${x.venue}</div>
+          <div class="relative h-[200px]">
+            ${poster(x.poster, { size: 'sm', style: 'height:200px' })}
+            <span class="absolute top-3 left-4 mono text-[44px] font-bold leading-none" style="color:#fff; text-shadow:0 2px 12px rgba(0,0,0,0.6)">${x.num}</span>
+          </div>
+          <div class="body flex flex-col gap-2">
+            <div class="text-[24px] font-bold leading-tight">${x.name}</div>
+            <div class="text-[15px]" style="color:#575757">${x.beats} | ${x.sub}</div>
+            <div class="mt-2"><span class="tm-btn" style="padding:8px 14px; font-size:14px">Confira</span></div>
+          </div>
+        </div>`).join('')}
+    </div>
+    <p class="mt-8 text-[18px] anim delay-4" style="color:#575757">O método do vídeo, na ordem: requisitos, estimativas, entidades, banco, endpoints, e só então a arquitetura. Cada peça entra quando um requisito pede.</p>
+  `);
+}
+
+function r_divider(s) {
+  const g = GROUP[s.group];
+  return `
+    <section class="slide w-full h-full overflow-hidden" data-group="${s.group}" style="background: var(--black)">
+      <div class="tm-bar absolute top-0 left-0 right-0 px-14 flex items-center justify-between z-30">
+        <span class="wordmark anim">ticketmaster</span>
+        <span class="text-[14px] font-medium anim delay-1">${g.num} · ${g.name}</span>
+      </div>
+      <div class="absolute inset-0 flex flex-col justify-center px-14 gap-8">
+        <div class="text-[30px] font-extrabold tracking-wide anim" style="font-family:'JetBrains Mono',monospace; color:#fff">[ ${s.num} · ${s.label.toUpperCase()} ]</div>
+        <h1 class="text-[112px] leading-[0.95] font-extrabold text-white anim delay-1" style="letter-spacing:-0.03em">${s.label}</h1>
+        <p class="text-[30px] leading-snug max-w-[1100px] anim delay-2" style="color:#C9D6F7">${s.text}</p>
+      </div>
+      <div class="absolute bottom-0 left-0 right-0 px-14 py-3 flex justify-between items-center text-[12px]" style="color:#8A8F9C; border-top:1px solid #2A2F3C">
+        <span>Academy Fellow · System Design</span><span>${g.num} · ${g.name}</span>
+      </div>
+    </section>`;
+}
+
+function r_hook(s, big = false) {
+  return wrap(s.group, s.beat, `
+    <div class="flex-grow flex flex-col justify-center gap-8 max-w-[1360px]">
+      <span class="badge ${big ? 'blue' : 'outline'} self-start anim">${big ? 'Pergunta' : 'O caso'}</span>
+      <h1 class="${big ? 'text-[76px]' : 'text-[62px]'} leading-[1.05] font-extrabold anim delay-1" style="letter-spacing:-0.02em">${s.title}</h1>
+      ${s.sub ? `<p class="text-[30px] leading-snug font-medium anim delay-2" style="color:var(--blue)">${s.sub}</p>` : ''}
+      ${s.tags ? `<div class="anim delay-3">${tags(s.tags)}</div>` : ''}
+    </div>
+  `);
+}
+function r_hookBig(s) { return r_hook(s, true); }
+function r_ask(s) {
+  return wrap(s.group, s.beat, `
+    <div class="flex-grow flex flex-col justify-center gap-10 max-w-[1400px]">
+      <span class="badge blue self-start anim">Pergunta</span>
+      <h1 class="text-[92px] leading-[1.02] font-extrabold anim delay-1" style="letter-spacing:-0.025em; color:var(--blue)">${s.q}</h1>
+    </div>
+  `);
+}
+
+function r_reqs(s) {
+  const done = new Set(s.done);
+  const row = (r) => `
+    <div class="row">
+      <div class="flex items-center gap-4">
+        <span class="w-[26px] h-[26px] rounded-[4px] flex items-center justify-center shrink-0" style="${done.has(r.id) ? 'background:var(--green)' : 'border:1.5px solid var(--hair2)'}">
+          ${done.has(r.id) ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>' : ''}
+        </span>
+        <span class="text-[20px] ${done.has(r.id) ? 'font-medium' : ''}" style="color:${done.has(r.id) ? 'var(--ink)' : '#575757'}">${r.t}</span>
+      </div>
+      <span class="badge ${done.has(r.id) ? 'green' : 'gray'}">${done.has(r.id) ? 'Resolvido' : 'Pendente'}</span>
+    </div>`;
+  const n = s.done.length, total = REQS.func.length + REQS.nfunc.length;
+  return wrap(s.group, s.beat, `
+    <div class="flex items-end justify-between mb-6">
+      <h2 class="text-[42px] font-bold anim">${s.title}</h2>
+      <div class="text-right anim delay-1"><span class="mono text-[44px] font-bold" style="color:${n === total ? 'var(--green)' : 'var(--blue)'}">${n}</span><span class="mono text-[22px]" style="color:#8A8F9C"> / ${total}</span></div>
+    </div>
+    <div class="grid grid-cols-5 gap-10 flex-grow">
+      <div class="col-span-2 ev-card anim delay-1"><div class="strip">Funcionais · o que o sistema faz</div><div class="body py-1 stagger">${REQS.func.map(row).join('')}</div></div>
+      <div class="col-span-3 ev-card anim delay-2"><div class="strip navy">Não funcionais · como ele faz</div><div class="body py-1 stagger">${REQS.nfunc.map(row).join('')}</div></div>
+    </div>
+    <p class="mt-5 text-[17px] anim delay-3" style="color:#575757">${s.note}</p>
+  `);
+}
+
+function r_list(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-8 anim">${s.title}</h2>
+    <div class="grid grid-cols-2 gap-6 stagger">
+      ${s.items.map((it, i) => `
+        <div class="ev-card">
+          <div class="strip flex items-center justify-between"><span>${String(i + 1).padStart(2, '0')}</span>${it.m ? `<span class="mono font-bold text-[15px]">${it.m}</span>` : ''}</div>
+          <div class="body flex flex-col gap-2">
+            <div class="text-[25px] font-bold leading-tight">${it.kw}</div>
+            <div class="text-[18px] leading-snug" style="color:#575757">${it.text}</div>
+          </div>
+        </div>`).join('')}
+    </div>
+  `);
+}
+
+function r_compare(s) {
+  const card = (c, d) => `
+    <div class="ev-card anim ${d}" style="${c.strike ? 'opacity:0.85' : ''}">
+      <div class="strip ${c.strike ? 'gray' : ''}">${c.tag}</div>
+      <div class="body flex flex-col gap-4">
+        <div class="flex items-center gap-3">
+          <div class="text-[36px] font-extrabold leading-none ${c.strike ? 'x-strike' : ''}" style="${c.strike ? 'color:#8A8F9C' : ''}">${c.title}</div>
+          ${c.strike ? '<span class="badge red">Esgotado</span>' : '<span class="badge blue">Disponível</span>'}
+        </div>
+        <ul class="flex flex-col gap-3 stagger">${c.points.map(p => `<li class="flex gap-3 text-[19px] leading-snug"><span class="mt-[10px] w-[8px] h-[8px] rounded-full shrink-0" style="background:${c.strike ? '#8A8F9C' : 'var(--blue)'}"></span><span style="color:${c.strike ? '#575757' : 'var(--ink)'}">${p}</span></li>`).join('')}</ul>
+      </div>
+    </div>`;
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-8 anim">${s.title}</h2>
+    <div class="grid grid-cols-2 gap-8">${card(s.left, 'delay-1')}${card(s.right, 'delay-2')}</div>
+  `);
+}
+
+const MARK = (k) => k === 'ok'
+  ? '<span class="inline-flex w-[28px] h-[28px] rounded-[4px] items-center justify-center shrink-0" style="background:var(--green)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>'
+  : k === 'mid'
+  ? '<span class="inline-flex w-[28px] h-[28px] rounded-[4px] items-center justify-center shrink-0" style="border:1.5px solid var(--blue)"><span class="w-[12px] h-[3px]" style="background:var(--blue)"></span></span>'
+  : '<span class="inline-flex w-[28px] h-[28px] rounded-[4px] items-center justify-center shrink-0" style="background:var(--red)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>';
+
+function r_dbtable(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="ev-card anim delay-1">
+      <div class="strip flex text-[16px]" style="padding:10px 24px"><span class="w-[22%]">Banco</span>${s.criteria.map(c => `<span class="flex-1">${c}</span>`).join('')}</div>
+      <div class="body py-0 px-6 stagger">
+        ${s.dbs.map(d => `
+          <div class="row" style="padding:20px 0; gap:0; ${d.pick ? 'background:var(--blue-soft); margin:0 -24px; padding-left:24px; padding-right:24px;' : ''}">
+            <span class="w-[22%] flex items-center gap-3"><span class="text-[26px] font-bold leading-none">${d.name}</span>${d.pick ? '<span class="badge blue">Escolhido</span>' : ''}</span>
+            ${d.cells.map(([k, t]) => `<span class="flex-1 flex items-center gap-3">${MARK(k)}<span class="text-[19px]" style="color:#575757">${t}</span></span>`).join('')}
+          </div>`).join('')}
+      </div>
+    </div>
+  `);
+}
+
+function r_dbwhy(s) {
+  const maxv = Math.max(...s.rows.map(r => r.value));
+  const bar = (r, need) => `
+    <div class="flex items-center gap-4">
+      <span class="w-[220px] text-[18px] ${need ? 'font-bold' : ''}" style="color:${need ? 'var(--ink)' : '#575757'}">${r.label}</span>
+      <div class="flex-grow h-[28px] rounded-[3px]" style="background:var(--soft)"><div class="h-full rounded-[3px]" style="width:${Math.max(1.2, r.value / maxv * 100)}%; background:${need ? 'var(--red)' : 'var(--blue)'}"></div></div>
+      <span class="mono w-[150px] text-[18px] font-bold text-right" style="color:${need ? 'var(--red)' : 'var(--ink)'}">${r.text}</span>
+    </div>`;
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-8 anim">${s.title}</h2>
+    <div class="grid grid-cols-2 gap-8">
+      <div class="ev-card anim delay-1">
+        <div class="strip navy">Escritas por segundo</div>
+        <div class="body flex flex-col gap-5" style="padding:24px">
+          ${bar(s.need, true)}
+          ${s.rows.map(r => bar(r, false)).join('')}
+          <div class="text-[14px]" style="color:#8A8F9C">${s.note}</div>
+        </div>
+      </div>
+      <div class="flex flex-col gap-4 stagger">
+        ${s.verdict.map(v => `<div class="ev-card"><div class="body"><div class="text-[22px] font-bold leading-tight">${v.kw}</div><div class="text-[17px] mt-1" style="color:#575757">${v.text}</div></div></div>`).join('')}
+      </div>
+    </div>
+  `);
+}
+
+function r_invidx(s) {
+  const q = new Set(s.query);
+  const hits = s.index.filter(([w]) => q.has(w)).map(([, ids]) => ids);
+  const inter = hits.reduce((a, b) => a.filter(x => b.includes(x)));
+  const rowCls = (id) => id === s.hit ? 'background:var(--blue-soft); margin:0 -24px; padding-left:24px; padding-right:24px;' : '';
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="grid grid-cols-2 gap-8 anim delay-1">
+      <div class="ev-card">
+        <div class="strip text-[15px]">Tabela event, como está no banco</div>
+        <div class="body py-0 px-6">
+          ${s.rows.map(([id, name]) => `<div class="row" style="padding:14px 0; justify-content:flex-start; gap:24px; ${rowCls(id)}"><span class="mono text-[20px] font-bold w-[32px]" style="color:var(--blue)">${id}</span><span class="text-[22px]">${name.split(' ').map(w => q.has(w.toLowerCase()) ? `<b>${w}</b>` : w).join(' ')}</span></div>`).join('')}
+        </div>
+      </div>
+      <div class="ev-card">
+        <div class="strip navy text-[15px]">Índice invertido: palavra → linhas</div>
+        <div class="body py-0 px-6">
+          ${s.index.map(([w, ids]) => `<div class="row" style="padding:14px 0; justify-content:flex-start; gap:24px; ${q.has(w) ? 'background:var(--blue-soft); margin:0 -24px; padding-left:24px; padding-right:24px;' : ''}"><span class="mono text-[20px] font-bold w-[150px]" style="color:${q.has(w) ? 'var(--blue)' : 'var(--ink)'}">${w}</span><span class="text-[16px]" style="color:#8A8F9C">→</span><span class="mono text-[20px]">${ids.join(', ')}</span></div>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="mt-6 flex items-center gap-5 text-[22px] anim delay-3">
+      <span class="badge blue">Pesquisa</span>
+      <span class="mono font-bold">"${s.query.join(' ')}"</span>
+      <span style="color:#8A8F9C">→</span>
+      ${s.query.map((w, i) => `<span class="mono"><span style="color:var(--blue)">${w}</span> {${hits[i].join(', ')}}</span>`).join('<span style="color:#8A8F9C">∩</span>')}
+      <span style="color:#8A8F9C">=</span>
+      <span class="mono font-bold" style="color:var(--green)">linha ${inter.join(', ')}</span>
+      <span class="text-[17px]" style="color:#575757">sem varrer a tabela. "Bruno e Marrone" vem depois, só bate uma palavra.</span>
+    </div>
+  `);
+}
+
+function r_compare3(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-8 anim">${s.title}</h2>
+    <div class="grid grid-cols-3 gap-6 stagger">
+      ${s.cards.map(c => `
+        <div class="ev-card">
+          <div class="strip ${c.strike ? 'gray' : ''}">${c.tag}</div>
+          <div class="body flex flex-col gap-4 flex-grow">
+            <div class="flex items-center justify-between gap-3">
+              <div class="text-[26px] font-extrabold leading-tight ${c.strike ? 'x-strike' : ''}" style="${c.strike ? 'color:#8A8F9C' : ''}">${c.title}</div>
+              ${c.strike ? '<span class="badge red">Esgotado</span>' : ''}
+            </div>
+            <ul class="flex flex-col gap-3">${c.points.map(p => `<li class="flex gap-3 text-[17px] leading-snug"><span class="mt-[9px] w-[7px] h-[7px] rounded-full shrink-0" style="background:${c.strike ? '#8A8F9C' : 'var(--blue)'}"></span><span style="color:${c.strike ? '#575757' : 'var(--ink)'}">${p}</span></li>`).join('')}</ul>
+            ${c.metric ? `<div class="mt-auto pt-4" style="border-top:1px solid var(--hair)">
+              <div class="mono text-[34px] font-bold leading-none" style="color:${c.strike ? 'var(--red)' : c.tag === 'Escolhido aqui' ? 'var(--blue)' : 'var(--ink)'}">${c.metric.v}</div>
+              <div class="text-[15px] leading-snug mt-2" style="color:#575757">${c.metric.l}</div>
+            </div>` : ''}
+          </div>
+        </div>`).join('')}
+    </div>
+  `);
+}
+
+function r_code(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="grid grid-cols-12 gap-8 flex-grow">
+      <div class="col-span-8 code anim delay-1">${s.code.join('\n')}</div>
+      <div class="col-span-4 flex flex-col gap-4 stagger">
+        ${s.notes.map(n => `<div class="ev-card"><div class="strip">${n.k}</div><div class="body text-[16px] leading-snug" style="color:#575757">${n.v}</div></div>`).join('')}
+      </div>
+    </div>
+  `);
+}
+
+function r_arch(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[38px] font-bold anim">${s.title}</h2>
+    <div class="absolute anim delay-1" style="top:150px; bottom:54px; left:56px; right:56px">${DIAG[s.diag]()}</div>
+  `, { pad: 'pt-[92px] pb-[50px]' });
+}
+
+function r_search(s) {
+  const result = (name, where, when, hi, slug) => `
+    <div class="row">
+      <div class="flex items-center gap-4">
+        ${slug ? poster(slug, { size: 'xs', cls: 'rounded-[4px] shrink-0', style: 'width:84px; height:56px' }) : '<div class="w-[84px] h-[56px] rounded-[4px] shrink-0" style="background:var(--soft)"></div>'}
+        <div><div class="text-[19px] font-bold">${name}</div><div class="text-[14px]" style="color:#575757">${where} | ${when}</div></div>
+      </div>
+      <span class="tm-btn" style="padding:6px 12px; font-size:13px">Confira</span>
+    </div>`;
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="grid grid-cols-12 gap-10 flex-grow">
+      <div class="col-span-7 flex flex-col anim delay-1">
+        <div class="px-8 py-6" style="background:var(--blue)">
+          <div class="flex bg-white rounded-[3px] overflow-hidden" style="border:1px solid #CDD2DD">
+            <div class="flex-grow px-5 py-3 text-[20px]" style="color:var(--ink)">bruno marz<span class="inline-block w-[2px] h-[22px] align-middle ml-[1px]" style="background:var(--ink)"></span></div>
+            <div class="tm-btn" style="border-radius:0; font-size:16px">Pesquisar</div>
+          </div>
+        </div>
+        <div class="ev-card" style="border-top:0; border-radius:0 0 4px 4px">
+          <div class="body py-2 stagger">
+            ${result('Bruno Mars', 'Allianz Parque, São Paulo', '14 de março', true, 'brunomars')}
+            ${result('Bruno Mars', 'Estádio Nilton Santos, Rio de Janeiro', '17 de março', true, 'brunomars')}
+            ${result('Bruno Mars: Pre-show Party', 'Audio, São Paulo', '13 de março', false, 'brunomars')}
+            ${result('Bruno e Marrone', 'Espaço Unimed, São Paulo', '22 de novembro', false, null)}
+          </div>
+        </div>
+      </div>
+      <div class="col-span-5 flex flex-col gap-4 stagger">
+        <div class="ev-card"><div class="strip">Erro de digitação</div><div class="body text-[18px] leading-snug">"marz" acha "Mars". Uma letra errada não pode devolver lista vazia.</div></div>
+        <div class="ev-card"><div class="strip">Proximidade</div><div class="body text-[18px] leading-snug">"casa" acha "casinha", "casarão", "casebre". Mesma raiz, mesmo resultado.</div></div>
+        <div class="ev-card"><div class="strip">Relevância</div><div class="body text-[18px] leading-snug">"Bruno" e "Mars" juntos no mesmo evento vem antes de "Bruno" sozinho.</div></div>
+        <div class="ev-card"><div class="strip navy">Latência</div><div class="body text-[18px] leading-snug">Tudo isso em menos de <span class="mono font-bold">500 ms</span>, com milhões de pessoas pesquisando ao mesmo tempo.</div></div>
+      </div>
+    </div>
+  `);
+}
+
+function r_seats(s) {
+  const rows = ['AA', 'AB', 'AC', 'AD', 'AE', 'AF', 'AG'];
+  const off = new Set(['AA-3', 'AA-4', 'AB-7', 'AB-8', 'AB-9', 'AC-1', 'AC-2', 'AC-12', 'AD-5', 'AD-6', 'AE-10', 'AF-1', 'AF-2', 'AF-3', 'AG-14', 'AC-6', 'AE-4']);
+  const grid = rows.map(r => `
+    <div class="flex items-center gap-[9px]">
+      <span class="mono text-[12px] w-[26px]" style="color:#8A8F9C">${r}</span>
+      ${Array.from({ length: 14 }, (_, i) => { const id = `${r}-${i + 1}`; const cls = id === 'AA-12' ? 'sel' : off.has(id) ? 'off' : ''; return `<span class="seat ${cls}"></span>`; }).join('')}
+    </div>`).join('');
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="grid grid-cols-12 gap-10 flex-grow">
+      <div class="col-span-7 ev-card anim delay-1">
+        <div class="flex items-stretch" style="border-bottom:1px solid var(--hair)">
+          ${poster('metallica', { size: 'xs', style: 'width:150px; height:64px' })}
+          <div class="flex-grow px-5 flex flex-col justify-center">
+            <div class="text-[18px] font-bold leading-tight">Metallica · M72 World Tour</div>
+            <div class="text-[13px]" style="color:#575757">Allianz Parque · Setor Pista Premium · Cadeira AA-12 selecionada</div>
+          </div>
+        </div>
+        <div class="body" style="padding-top:12px">
+          <div class="mx-auto mb-4 w-[70%] h-[30px] rounded-b-[20px] flex items-center justify-center text-[12px] uppercase tracking-[0.2em]" style="background:var(--navy); color:#fff">Palco</div>
+          <div class="flex flex-col gap-[12px] items-center stagger">${grid}</div>
+          <div class="flex gap-6 mt-6 text-[14px]" style="color:#575757">
+            <span class="flex items-center gap-2"><span class="seat" style="width:16px;height:16px"></span>Disponível</span>
+            <span class="flex items-center gap-2"><span class="seat off" style="width:16px;height:16px"></span>Indisponível</span>
+            <span class="flex items-center gap-2"><span class="seat sel" style="width:16px;height:16px"></span>Sua seleção</span>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-5 flex flex-col gap-4">
+        <div class="ev-card anim delay-2">
+          <div class="strip navy">Seu ingresso</div>
+          <div class="body flex flex-col gap-3">
+            <div class="text-[13px] uppercase tracking-[0.12em]" style="color:#8A8F9C">Reservado até</div>
+            <div class="mono text-[84px] font-bold leading-none" style="color:var(--ink)">06:59</div>
+            <div class="text-[18px]">Cadeira <span class="font-bold">AA-12</span> · Inteira · <span class="mono">R$ 450,00</span></div>
+            <div class="text-[15px]" style="color:#575757">Se o tempo acabar, a cadeira volta pra venda automaticamente.</div>
+            <div class="mt-2"><span class="tm-btn" style="width:100%; justify-content:center; font-size:17px; padding:14px">Finalizar compra</span></div>
+          </div>
+        </div>
+        <div class="ev-card anim delay-3">
+          <div class="strip red">Outra aba, outro usuário</div>
+          <div class="body text-[17px] leading-snug" style="color:#575757">Quem abriu o mapa antes do seu clique ainda vê a AA-12 azul. Ao clicar, recebe "ingresso indisponível". O Ticketmaster aceita essa experiência em vez de empurrar o mapa em tempo real pra milhões de telas (SSE custaria uma aula inteira).</div>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+function r_queue(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[42px] font-bold mb-6 anim">${s.title}</h2>
+    <div class="grid grid-cols-12 gap-10 flex-grow">
+      <div class="col-span-7 flex flex-col items-center justify-center rounded-[4px] anim delay-1" style="background:var(--blue)">
+        <div class="bg-white rounded-[4px] w-[560px] p-9 flex flex-col gap-4" style="color:var(--ink)">
+          <div class="wordmark text-[26px]" style="color:var(--blue)">ticketmaster</div>
+          <div class="flex items-center gap-4">
+            ${poster('metallica', { size: 'xs', cls: 'rounded-[4px] shrink-0', style: 'width:110px; height:72px' })}
+            <div>
+              <div class="text-[32px] font-extrabold leading-tight">Você está na fila</div>
+              <div class="text-[16px]" style="color:#575757">Metallica · Allianz Parque · 14 de março</div>
+            </div>
+          </div>
+          <div class="h-[10px] rounded-[3px] overflow-hidden" style="background:var(--soft)"><div class="h-full" style="width:18%; background:var(--blue)"></div></div>
+          <div class="flex justify-between items-end">
+            <div><div class="text-[12px] uppercase tracking-[0.12em]" style="color:#8A8F9C">Pessoas na sua frente</div><div class="mono text-[44px] font-bold leading-none mt-1">48.213</div></div>
+            <div class="text-right"><div class="text-[12px] uppercase tracking-[0.12em]" style="color:#8A8F9C">Espera estimada</div><div class="mono text-[28px] font-bold leading-none mt-1">mais de 1 hora</div></div>
+          </div>
+          <div class="text-[14px] leading-snug" style="color:#575757">Sua posição foi definida aleatoriamente quando a fila abriu. Atualizar a página não muda sua posição.</div>
+        </div>
+      </div>
+      <div class="col-span-5 flex flex-col gap-4 stagger">
+        <div class="ev-card"><div class="strip">O que ela é</div><div class="body text-[18px] leading-snug">Um gargalo de propósito, na borda. Quem segura a multidão é o Cloudflare Waiting Room, não os seus servidores.</div></div>
+        <div class="ev-card"><div class="strip">Como libera</div><div class="body text-[18px] leading-snug">Em lotes de 100. A arquitetura nunca vê os 10 milhões de uma vez.</div></div>
+        <div class="ev-card"><div class="strip">Por que é na sorte</div><div class="body text-[18px] leading-snug">Token aleatório na entrada. Chegar às 9h59 não garante nada. Bot e proximidade do servidor deixam de valer.</div></div>
+        <div class="ev-card"><div class="strip navy">O preço</div><div class="body text-[18px] leading-snug">Todo mundo tem a mesma experiência ruim. É o jeito mais justo pra 50 mil lugares e 10 milhões de pessoas.</div></div>
+      </div>
+    </div>
+  `);
+}
+
+function r_aws(s) {
+  return wrap(s.group, s.beat, `
+    <h2 class="text-[40px] font-bold mb-5 anim">${s.title}</h2>
+    <div class="ev-card flex-grow anim delay-1" style="min-height:0">
+      <div class="strip flex" style="padding:8px 20px"><span class="w-[22%]">Caixa do desenho</span><span class="w-[33%]">Serviço gerenciado</span><span class="w-[45%]">Por que esse e não outro</span></div>
+      <div class="body py-0 stagger">
+        ${s.rows.map(r => `
+          <div class="row" style="padding:11px 0">
+            <span class="w-[22%] text-[18px] font-bold">${r.box}</span>
+            <span class="w-[33%] text-[17px] font-semibold" style="color:var(--blue)">${r.aws}</span>
+            <span class="w-[45%] text-[16px] leading-snug" style="color:#575757">${r.why}</span>
+          </div>`).join('')}
+      </div>
+    </div>
+  `);
+}
+
+function r_closing(s) {
+  const steps = [
+    ['Requisitos', 'leitura 100 : 1, 10 milhões, nunca vender duas vezes'],
+    ['Cache', 'Redis na frente do Postgres, a primeira pessoa paga'],
+    ['Busca', 'LIKE é table scan, índice invertido no Elasticsearch'],
+    ['CDC', 'WAL → Debezium → Kafka → worker, o banco nem sente'],
+    ['Reserva', 'lock com TTL de 7 minutos, o Redis desfaz sozinho'],
+    ['Fila', 'gargalo de propósito, aleatório, na borda'],
+    ['Produção', 'nada sozinho: LB, réplicas, Sentinel, read replica'],
+  ];
+  return `
+    <section class="slide w-full h-full overflow-hidden" data-group="fim" style="background: var(--black)">
+      <div class="tm-bar absolute top-0 left-0 right-0 px-14 flex items-center justify-between z-30">
+        <span class="wordmark anim">ticketmaster</span>
+        <span class="text-[14px] font-medium anim delay-1">Fechamento</span>
+      </div>
+      <div class="absolute inset-0 pt-[110px] pb-[70px] px-14 grid grid-cols-12 gap-12">
+        <div class="col-span-5 flex flex-col justify-center gap-8">
+          <div class="text-[28px] font-extrabold tracking-wide anim" style="font-family:'JetBrains Mono',monospace; color:#fff">[ VENDA ENCERRADA ]</div>
+          <h1 class="text-[84px] leading-[0.95] font-extrabold text-white anim delay-1" style="letter-spacing:-0.03em">Cada peça entrou porque um requisito pediu.</h1>
+          <p class="text-[24px] leading-snug anim delay-2" style="color:#C9D6F7">Na entrevista, o desenho é a consequência. A conversa é sobre os requisitos.</p>
+        </div>
+        <div class="col-span-7 flex flex-col justify-center stagger">
+          ${steps.map(([k, v], i) => `
+            <div class="flex items-center gap-6 py-[14px]" style="border-bottom:1px solid #2A2F3C">
+              <span class="mono text-[14px] w-[32px]" style="color:#8A8F9C">${String(i + 1).padStart(2, '0')}</span>
+              <span class="text-[26px] font-bold text-white w-[200px]">${k}</span>
+              <span class="text-[19px]" style="color:#C9D6F7">${v}</span>
+            </div>`).join('')}
+        </div>
+      </div>
+      <div class="absolute bottom-0 left-0 right-0 px-14 py-3 flex justify-between items-center text-[12px]" style="color:#8A8F9C; border-top:1px solid #2A2F3C">
+        <span>Academy Fellow · System Design</span>
+        <span>Vídeo: "Arquitetando o Ticketmaster na prática", Renato Augusto · youtube.com/watch?v=3XSijmIZxXU</span>
+      </div>
+    </section>`;
+}
+
+const RENDERERS = { cover: r_cover, agenda: r_agenda, divider: r_divider, hook: r_hook, hookBig: r_hookBig, ask: r_ask, reqs: r_reqs, list: r_list, compare: r_compare, compare3: r_compare3, dbtable: r_dbtable, dbwhy: r_dbwhy, invidx: r_invidx, code: r_code, arch: r_arch, search: r_search, seats: r_seats, queue: r_queue, aws: r_aws, closing: r_closing };
+
+const wantsPrint = new URLSearchParams(window.location.search).get('print') === '1';
+if (wantsPrint) document.body.classList.add('print-mode');
+const deck = document.getElementById('deck');
+deck.innerHTML = slides.map(s => RENDERERS[s.type](s)).join('');
+
+let current = 0;
+const allSlides = deck.querySelectorAll('.slide');
+document.getElementById('slide-total').textContent = String(allSlides.length).padStart(2, '0');
+
+function show(idx) {
+  current = Math.max(0, Math.min(allSlides.length - 1, idx));
+  allSlides.forEach((s, i) => s.classList.toggle('active', i === current));
+  document.getElementById('slide-num').textContent = String(current + 1).padStart(2, '0');
+  if (!wantsPrint) history.replaceState(null, '', '#' + (current + 1));
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || e.key === 'j') { e.preventDefault(); show(current + 1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'k') { e.preventDefault(); show(current - 1); }
+  else if (e.key === 'Home') show(0);
+  else if (e.key === 'End') show(allSlides.length - 1);
+});
+document.addEventListener('click', (e) => {
+  if (e.target.closest('a, button')) return;
+  if (e.clientX < window.innerWidth * 0.2) show(current - 1); else show(current + 1);
+});
+
+if (wantsPrint) {
+  allSlides.forEach(s => s.classList.add('active'));
+  window.addEventListener('load', () => { setTimeout(() => window.print(), 1200); });
+} else {
+  const start = parseInt(location.hash.replace('#', ''), 10);
+  show(Number.isFinite(start) && start > 0 ? start - 1 : 0);
+}
+</script>
+</body>
+</html>
