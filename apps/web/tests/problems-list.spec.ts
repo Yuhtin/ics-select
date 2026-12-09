@@ -24,7 +24,7 @@ const catalogue = [
 ];
 const LEARNING_ORDER = ['Two Sum', 'Group Anagrams', 'Top K Frequent Elements', 'Kth Largest Element', 'Scratch Pad'];
 
-const STARTER = 'def two_sum(nums: list[int], target: int) -> list[int]:\n    pass\n';
+const STARTER = 'def two_sum(nums: list[int], target: int) -> list[int]:\n    pass';
 const twoSum = {
   slug: 'two-sum', title: 'Two Sum', language: 'python',
   statement: 'Você recebe uma lista de inteiros `nums` e um inteiro `target`.\n\nDevolva os dois índices em ordem crescente.',

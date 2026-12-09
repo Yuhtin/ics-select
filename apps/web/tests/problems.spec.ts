@@ -1332,6 +1332,76 @@ test.describe('Editor comfort', () => {
     await expect(editor(page)).toContainText('"my draft"');
   });
 
+  test('a screen without the editor shows no draft controls and leaves the draft storage alone', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 900 });
+    await mockProblemPage(page);
+    // An entry the editor would remove on reading it, and one it would restore.
+    await page.addInitScript(() => {
+      localStorage.setItem('ics:problem-draft:v1:me-1:two-sum:python', '{"code": 42');
+      localStorage.setItem(
+        'ics:problem-draft:v1:me-1:two-sum-constrained:python',
+        JSON.stringify({ code: 'def two_sum(nums, target):\n    return "kept"', at: 1, starter: 'earlier' }),
+      );
+    });
+    const entries = () =>
+      page.evaluate(() =>
+        Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('ics:problem-draft:'))),
+      );
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('computer-required')).toBeVisible();
+    await expect(page.getByTestId('problem-example')).toHaveCount(3);
+    await expect(page.getByTestId('code-editor')).toHaveCount(0);
+    await expect(draftStatus(page)).toHaveCount(0);
+    await expect(resetButton(page)).toHaveCount(0);
+    await expect(page.getByTestId('stale-starter')).toHaveCount(0);
+    const before = await entries();
+    expect(before['ics:problem-draft:v1:me-1:two-sum:python']).toBe('{"code": 42');
+
+    // The hints are part of what is read there.
+    await page.getByRole('button', { name: 'Show a hint' }).click();
+    await expect(page.getByTestId('problem-hint')).toHaveCount(1);
+
+    await page.goto('/me/problems/two-sum-constrained');
+    await expect(page.getByTestId('computer-required')).toBeVisible();
+    await expect(page.getByTestId('stale-starter')).toHaveCount(0);
+    expect(await entries()).toEqual(before);
+  });
+
+  test('the draft is read when the editor first appears, and stays the same across the breakpoint', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 900 });
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('planted')) return;
+      sessionStorage.setItem('planted', '1');
+      localStorage.setItem(
+        'ics:problem-draft:v1:me-1:two-sum:python',
+        JSON.stringify({ code: 'def two_sum(nums, target):\n    return "kept"', at: 1 }),
+      );
+    });
+    const storedCode = () =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('ics:problem-draft:v1:me-1:two-sum:python') ?? '{}').code);
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('computer-required')).toBeVisible();
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(editor(page)).toContainText('"kept"');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+    await expect(resetButton(page)).toBeEnabled();
+
+    // Typed code is stored as the editor goes away, and is there when it comes back.
+    await editor(page).fill(DRAFT);
+    await page.setViewportSize({ width: 600, height: 900 });
+    await expect(page.getByTestId('computer-required')).toBeVisible();
+    expect(await storedCode()).toBe(DRAFT);
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+    expect(await storedCode()).toBe(DRAFT);
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+  });
+
   test('hints are revealed in order, one per click', async ({ page }) => {
     await mockProblemPage(page);
     await page.goto('/me/problems/two-sum');

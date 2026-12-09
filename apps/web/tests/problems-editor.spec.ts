@@ -13,7 +13,7 @@ const problem = {
   functionName: 'two_sum',
   params: [{ name: 'nums', type: 'list[int]' }, { name: 'target', type: 'int' }],
   returnType: 'list[int]',
-  starterCode: 'def two_sum(nums: list[int], target: int) -> list[int]:\n    # Write your solution here\n    pass\n',
+  starterCode: 'def two_sum(nums: list[int], target: int) -> list[int]:\n    # Write your solution here\n    pass',
   comparison: 'EXACT', difficulty: 'EASY', sourceUrl: 'https://leetcode.com/problems/two-sum/',
   examples: [{ args: [[2, 7, 11, 15], 9], expected: [0, 1] }],
 };
@@ -146,6 +146,19 @@ test('renders code without ligatures, and leaves the statement typography alone'
 /** The exact text of every line: `toHaveText` would collapse the spaces being counted. */
 const lines = (page: Page) => editor(page).locator('.cm-line').allTextContents();
 
+/**
+ * Makes `text` the whole document. Filling over a document whose last line
+ * has text leaves an empty line after a single-line `text`; it is removed.
+ */
+async function replaceAll(page: Page, text: string) {
+  await editor(page).fill(text);
+  if ((await lines(page)).length > text.split('\n').length) {
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('Backspace');
+  }
+  await expect.poll(() => lines(page)).toEqual(text.split('\n'));
+}
+
 test('indents after a colon, and Tab indents by four spaces', async ({ page }) => {
   await openEditor(page);
   await editor(page).fill('');
@@ -167,7 +180,7 @@ test('indents after a colon, and Tab indents by four spaces', async ({ page }) =
 
 test('Tab takes every cursor to its own next stop, counting a tab character as its width', async ({ page }) => {
   await openEditor(page);
-  await editor(page).fill('\tq');
+  await replaceAll(page, '\tq');
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.press('Tab');
   await page.keyboard.type('|');
@@ -217,7 +230,7 @@ const alphaOf = (color: string) => {
 
 test('highlights the active line and the bracket that matches the cursor', async ({ page }) => {
   await openEditor(page);
-  await editor(page).fill('print(len([1, 2]))');
+  await replaceAll(page, 'print(len([1, 2]))');
   await page.keyboard.press('ControlOrMeta+End');
   await expect(editor(page).locator('.cm-activeLine')).toHaveText('print(len([1, 2]))');
   await expect(editor(page).locator('.cm-matchingBracket')).toHaveText(['(', ')']);
