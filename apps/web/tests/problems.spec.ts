@@ -52,8 +52,10 @@ const battery = [
   { args: [[0, 4, 3, 0], 0], expected: [0, 3] },
 ];
 
+type OmittedReason = 'TOO_LARGE' | 'CHANGED';
 type FailedCase = {
   index: number; args: unknown[] | null; expected: unknown; caseOmitted: boolean;
+  caseOmittedReason: OmittedReason | null;
   actual: unknown; actualOmitted: boolean; error: string | null;
 };
 type StoredSubmission = {
@@ -78,12 +80,18 @@ type MockOptions = {
   batteryMismatches?: number;
   /** Every save answers 429. */
   rateLimited?: boolean;
-  /** The API reports the failing case as too large to display. */
-  omitCase?: boolean;
+  /** Every save answers 400: the server does not accept the body. */
+  rejectSave?: boolean;
+  /** The API reports the failing case without its input and expected output, for this reason. */
+  omitCase?: OmittedReason;
 };
+
+// The fingerprint served with the cases on the n-th load of the battery.
+const batteryHashOf = (load: number) => String(load % 10).repeat(64);
 
 async function mockProblemPage(page: Page, options: MockOptions = {}) {
   let mismatchesLeft = options.batteryMismatches ?? 0;
+  let batteryLoads = 0;
   // In-memory stand-in for the submissions API, newest first.
   const submissions = [...(options.submissions ?? [])];
   await page.addInitScript(() => {
@@ -163,11 +171,17 @@ async function mockProblemPage(page: Page, options: MockOptions = {}) {
     if (path === '/me') return route.fulfill({ json: member });
     if (path === '/problems/two-sum') return route.fulfill({ json: problem });
     if (path === '/problems/two-sum-constrained') return route.fulfill({ json: constrained });
-    if (/^\/problems\/[^/]+\/cases$/.test(path) && !path.includes('does-not-exist')) return route.fulfill({ json: { cases: battery } });
+    if (/^\/problems\/[^/]+\/cases$/.test(path) && !path.includes('does-not-exist')) {
+      batteryLoads += 1;
+      return route.fulfill({ json: { hash: batteryHashOf(batteryLoads), cases: battery } });
+    }
     if (/^\/problems\/[^/]+\/submissions$/.test(path)) {
       if (req.method() === 'GET') return route.fulfill({ json: submissions.map(summary) });
       if (options.failSave) {
         return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'boom' } } });
+      }
+      if (options.rejectSave) {
+        return route.fulfill({ status: 400, json: { error: { code: 'VALIDATION', message: 'invalid body — code: too long' } } });
       }
       if (options.rateLimited) {
         return route.fulfill({
@@ -178,14 +192,22 @@ async function mockProblemPage(page: Page, options: MockOptions = {}) {
         mismatchesLeft -= 1;
         return route.fulfill({
           status: 400,
-          json: { error: { code: 'BATTERY_MISMATCH', message: 'invalid body — total: expected 6 cases', details: { total: 6 } } },
+          json: {
+            error: {
+              code: 'BATTERY_MISMATCH',
+              message: 'invalid body — batteryHash: the cases of this problem have changed',
+              details: { total: 5 },
+            },
+          },
         });
       }
       // Like the API, the answer joins the reported failing case with its case from the battery.
-      const body = req.postDataJSON() as Omit<StoredSubmission, 'failedCase'> & { failedCase: FailedCase | null };
+      const { batteryHash: _sent, ...body } = req.postDataJSON() as Omit<StoredSubmission, 'failedCase'> & {
+        failedCase: FailedCase | null; batteryHash: string;
+      };
       const shown = options.omitCase
-        ? { args: null, expected: null, caseOmitted: true }
-        : { ...battery[body.failedCase?.index ?? 0], caseOmitted: false };
+        ? { args: null, expected: null, caseOmitted: true, caseOmittedReason: options.omitCase }
+        : { ...battery[body.failedCase?.index ?? 0], caseOmitted: false, caseOmittedReason: null };
       const failedCase = body.failedCase && { ...body.failedCase, ...shown };
       const created = stored({ ...body, failedCase, id: `new-${submissions.length + 1}` });
       submissions.unshift(created);
@@ -393,7 +415,10 @@ test.describe('Submit', () => {
     expect(await executedCases(page)).toBe(5);
 
     expect(posted(requests)).toEqual([
-      { language: 'python', code: CORRECT, verdict: 'ACCEPTED', passed: 5, total: 5, failedCase: null, elapsedMs: 5 },
+      {
+        language: 'python', code: CORRECT, verdict: 'ACCEPTED', passed: 5, total: 5, batteryHash: batteryHashOf(1),
+        failedCase: null, elapsedMs: 5,
+      },
     ]);
 
     await expect(historyRows(page)).toHaveCount(1);
@@ -423,6 +448,7 @@ test.describe('Submit', () => {
     expect(posted(requests)).toEqual([
       {
         language: 'python', code: WRONG, verdict: 'WRONG_ANSWER', passed: 1, total: 5, elapsedMs: 2,
+        batteryHash: batteryHashOf(1),
         failedCase: { index: 1, actual: [0, 1], actualOmitted: false, error: null },
       },
     ]);
@@ -529,7 +555,7 @@ test.describe('Submit', () => {
 
     await expect(verdict(page)).toHaveText('Wrong Answer');
     await expect(failedCase(page)).toContainText('nums = [3, 2, 4], target = 6');
-    await expect(page.getByRole('alert').filter({ hasText: 'could not be saved' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'could not be saved' })).toContainText('Submit again');
     await expect(historyRows(page)).toHaveCount(0);
   });
 
@@ -568,6 +594,7 @@ test.describe('Submit', () => {
     expect(posted(requests)).toEqual([
       {
         language: 'python', code: DIVIDES, verdict: 'CONSTRAINT_VIOLATED', passed: 0, total: 5, elapsedMs: 1,
+        batteryHash: batteryHashOf(1),
         failedCase: { index: 0, actual: null, actualOmitted: false, error: `${NO_DIVISION} (line 2)` },
       },
     ]);
@@ -646,7 +673,7 @@ test.describe('Submit', () => {
   });
 
   test('a failing case too large to display is said so instead of shown', async ({ page }) => {
-    await mockProblemPage(page, { omitCase: true });
+    await mockProblemPage(page, { omitCase: 'TOO_LARGE' });
     await page.goto('/me/problems/two-sum');
     await submitCode(page, WRONG);
 
@@ -658,6 +685,69 @@ test.describe('Submit', () => {
     await expect(failedCase(page)).toContainText('[0, 1]');
   });
 
+  test('a past submission whose test case has changed says so instead of showing the case', async ({ page }) => {
+    const old = stored({
+      id: 'old', code: WRONG, verdict: 'WRONG_ANSWER', passed: 1,
+      failedCase: {
+        index: 1, args: null, expected: null, caseOmitted: true, caseOmittedReason: 'CHANGED',
+        actual: [0, 1], actualOmitted: false, error: null,
+      },
+    });
+    await mockProblemPage(page, { submissions: [old] });
+    await page.goto('/me/problems/two-sum');
+    await historyRows(page).first().click();
+
+    await expect(verdict(page)).toHaveText('Wrong Answer');
+    await expect(page.getByTestId('case-omitted')).toContainText('has changed since this submission');
+    await expect(failedCase(page)).not.toContainText('too large to display');
+    await expect(failedCase(page).getByText('Input', { exact: true })).toHaveCount(0);
+    await expect(failedCase(page).getByText('Expected', { exact: true })).toHaveCount(0);
+    await expect(failedCase(page)).toContainText('[0, 1]');
+  });
+
+  test('empty code is not run or submitted, and the reason is shown', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, '   \n\n');
+
+    await expect(page.getByTestId('submit-blocked')).toContainText('Write your solution before submitting.');
+    expect(await executedCases(page)).toBe(0);
+    expect(posted(requests)).toHaveLength(0);
+    expect(requests.filter((r) => new URL(r.url()).pathname.endsWith('/cases'))).toHaveLength(0);
+
+    // The next action clears the message.
+    await submitCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByTestId('submit-blocked')).toHaveCount(0);
+  });
+
+  test('code longer than a submission can hold is not run or submitted', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, `${CORRECT}\n# ${'x'.repeat(50_000)}`);
+
+    await expect(page.getByTestId('submit-blocked')).toContainText('longer than the 50,000 characters');
+    expect(await executedCases(page)).toBe(0);
+    expect(posted(requests)).toHaveLength(0);
+
+    // Run does not store anything, so it is not held back.
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(results(page)).toHaveCount(3);
+    await expect(page.getByTestId('submit-blocked')).toHaveCount(0);
+  });
+
+  test('a save the server does not accept is not presented as worth submitting again', async ({ page }) => {
+    await mockProblemPage(page, { rejectSave: true });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, CORRECT);
+
+    await expect(verdict(page)).toHaveText('Accepted');
+    const alert = page.getByRole('alert').filter({ hasText: 'could not be saved' });
+    await expect(alert).toContainText('the server did not accept it');
+    await expect(alert).not.toContainText('Submit again to record it');
+    await expect(historyRows(page)).toHaveCount(0);
+  });
+
   test('when the battery changed, the cases are loaded again and the code runs once more', async ({ page }) => {
     const requests = await mockProblemPage(page, { batteryMismatches: 1 });
     await page.goto('/me/problems/two-sum');
@@ -665,7 +755,8 @@ test.describe('Submit', () => {
 
     await expect(verdict(page)).toHaveText('Accepted');
     await expect(historyRows(page)).toHaveCount(1);
-    expect(posted(requests)).toHaveLength(2);
+    // Each attempt carries the fingerprint served with the cases it ran.
+    expect(posted(requests).map((b) => b.batteryHash)).toEqual([batteryHashOf(1), batteryHashOf(2)]);
     expect(requests.filter((r) => new URL(r.url()).pathname.endsWith('/cases'))).toHaveLength(2);
     expect(await executedCases(page)).toBe(10);
   });
@@ -676,7 +767,7 @@ test.describe('Submit', () => {
     await submitCode(page, CORRECT);
 
     await expect(verdict(page)).toHaveText('Accepted');
-    await expect(page.getByRole('alert').filter({ hasText: 'could not be saved' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'was not saved' })).toContainText('test cases of this problem changed');
     await page.waitForTimeout(300);
     expect(posted(requests)).toHaveLength(2);
     await expect(historyRows(page)).toHaveCount(0);

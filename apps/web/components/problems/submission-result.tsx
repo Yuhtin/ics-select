@@ -43,7 +43,11 @@ export function SubmissionResult({ problem, submission }: { problem: ProblemDto;
             </dl>
           ) : (
             <>
-              <p className={NOTE}>The input and expected output of this case are too large to display.</p>
+              <p data-testid="case-omitted" className={NOTE}>
+                {failedCase.caseOmittedReason === 'CHANGED'
+                  ? 'This test case has changed since this submission, so its input and expected output are not shown.'
+                  : 'The input and expected output of this case are too large to display.'}
+              </p>
               {verdict === 'WRONG_ANSWER' && !failedCase.actualOmitted && (
                 <dl className="mt-3 space-y-2">
                   <Field label="Output">{displayValue(failedCase.actual)}</Field>

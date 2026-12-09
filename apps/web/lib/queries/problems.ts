@@ -37,7 +37,8 @@ export function useProblem(slug: string) {
   });
 }
 
-export type ProblemBatteryDto = { cases: { args: JsonValue[]; expected: JsonValue }[] };
+/** `hash` identifies these cases; a Submit sends it back with its result. */
+export type ProblemBatteryDto = { hash: string; cases: { args: JsonValue[]; expected: JsonValue }[] };
 
 const path = (slug: string) => `/problems/${encodeURIComponent(slug)}`;
 

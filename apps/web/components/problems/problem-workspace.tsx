@@ -6,11 +6,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Loader2, Play, Send } from 'lucide-react';
 import {
   BATTERY_MISMATCH_CODE,
+  SUBMISSION_CODE_MAX_LENGTH,
   buildSubmissionInput,
   describeFailedCase,
   findAborted,
   judge,
   judgeCase,
+  toStorableText,
   type JsonValue,
   type Judgement,
   type SubmissionSummary,
@@ -58,7 +60,34 @@ type ResultView =
   // `unsaved` says why a judged result was not saved; null when it was.
   | { kind: 'submission'; submission: SubmissionResultData; unsaved: string | null; fromHistory: boolean };
 
-const UNSAVED = 'This result could not be saved to your submissions. Submit again to record it.';
+const UNSAVED_RETRY = 'This result could not be saved to your submissions. Submit again to record it.';
+const UNSAVED_REJECTED =
+  'This result could not be saved to your submissions: the server did not accept it. Submitting the same code again will not change that.';
+const UNSAVED_STALE =
+  'The test cases of this problem changed while your code ran, so this result was not saved. Submit again to run the current cases.';
+const SIGNED_OUT = 'This result could not be saved because your session has ended. Sign in again, then submit it.';
+
+/** Why a judged result was not saved, and whether submitting again can help. */
+function unsavedReason(err: unknown): string {
+  if (!(err instanceof ApiErrorResponse)) return UNSAVED_RETRY;
+  if (err.apiError?.code === BATTERY_MISMATCH_CODE) return UNSAVED_STALE;
+  if (err.status === 429) return `${err.message} This result was not saved.`;
+  if (err.status === 401 || err.status === 403) return SIGNED_OUT;
+  // A request timeout is temporary; any other 4xx is answered the same way every time.
+  if (err.status >= 400 && err.status < 500 && err.status !== 408) return UNSAVED_REJECTED;
+  return UNSAVED_RETRY;
+}
+
+const EMPTY_CODE = 'Write your solution before submitting.';
+const CODE_TOO_LONG = `Your code is longer than the ${SUBMISSION_CODE_MAX_LENGTH.toLocaleString('en-US')} characters a submission can hold. Shorten it to submit.`;
+
+/** Why this code cannot be stored as a submission, or null when it can. */
+function unsubmittable(source: string): string | null {
+  const text = toStorableText(source);
+  if (text.trim() === '') return EMPTY_CODE;
+  return text.length > SUBMISSION_CODE_MAX_LENGTH ? CODE_TOO_LONG : null;
+}
+
 const NO_RESULT = 'The run ended before your code produced a result. Try again.';
 
 const IDLE_HINT = 'Run your code against the examples, or submit it to check every case.';
@@ -80,6 +109,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const [runError, setRunError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  // Why the last Submit did not start; cleared by the next action.
+  const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
   // A past submission waiting for the member to confirm replacing the editor's code.
   const [pendingOpen, setPendingOpen] = useState<SubmissionSummary | null>(null);
   // Code that already exists in the history: the last one submitted or opened.
@@ -139,6 +170,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const run = async () => {
     if (busy) return;
     setActivity('run');
+    setSubmitBlocked(null);
     setRunError(null);
     try {
       // Run judges the example cases only and stores nothing.
@@ -153,7 +185,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   /** Runs `source` against the full battery and stores the result. */
   const judgeAndStore = async (source: string, retried: boolean): Promise<void> => {
     const batteryKey = problemKeys.battery(problem.slug);
-    const { cases } = await queryClient.fetchQuery({
+    const { cases, hash } = await queryClient.fetchQuery({
       queryKey: batteryKey,
       queryFn: () => fetchProblemBattery(problem.slug),
       staleTime: BATTERY_STALE_MS,
@@ -161,7 +193,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     const judgement = await execute(source, cases);
     // Nothing is stored for a page the member has already left.
     if (!mounted.current) return;
-    const input = buildSubmissionInput(source, problem.language, judgement);
+    const input = buildSubmissionInput(source, problem.language, judgement, hash);
     try {
       const stored = await createSubmission(problem.slug, input);
       queryClient.setQueryData(problemKeys.submission(problem.slug, stored.id), stored);
@@ -182,7 +214,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       setView({
         kind: 'submission',
         submission: { ...input, failedCase },
-        unsaved: apiError?.status === 429 ? `${apiError.message} This result was not saved.` : UNSAVED,
+        unsaved: unsavedReason(err),
         fromHistory: false,
       });
     }
@@ -190,6 +222,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
 
   const submit = async () => {
     if (busy) return;
+    // Code that cannot be stored is not run: its result would have nowhere to go.
+    const blocked = unsubmittable(code.current);
+    setSubmitBlocked(blocked);
+    if (blocked) return;
     setActivity('submit');
     setRunError(null);
     setOpenError(null);
@@ -206,6 +242,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const loadSubmission = async (summary: SubmissionSummary) => {
     if (busy) return;
     setActivity('open');
+    setSubmitBlocked(null);
     setOpenError(null);
     try {
       const submission = await queryClient.fetchQuery({
@@ -313,6 +350,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
 
           <section aria-label="Results" aria-live="polite" className="space-y-4">
             <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Results</h2>
+            {submitBlocked && (
+              <p role="alert" data-testid="submit-blocked" className={`${ALERT} border-l-warn`}>
+                {submitBlocked}
+              </p>
+            )}
             {runError ? (
               <p role="alert" className={`${ALERT} border-l-danger`}>
                 {runError}
