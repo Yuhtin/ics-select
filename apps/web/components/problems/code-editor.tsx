@@ -27,10 +27,11 @@ const theme = EditorView.theme({
   '.cm-content': { caretColor: token('fg'), padding: '12px 0' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: token('fg') },
   '.cm-gutters': { backgroundColor: token('surface'), color: token('fg-faint'), border: 'none' },
-  '.cm-activeLine': { backgroundColor: token('surface-hover') },
+  // Translucent: the selection is drawn in a layer under the lines.
+  '.cm-activeLine': { backgroundColor: token('syntax-active-line') },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: token('fg-soft') },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-    { backgroundColor: 'hsl(var(--primary) / 0.18)' },
+    { backgroundColor: token('syntax-selection') },
   '.cm-selectionMatch': { backgroundColor: 'hsl(var(--primary) / 0.1)' },
   '&.cm-focused .cm-matchingBracket': {
     backgroundColor: 'hsl(var(--primary) / 0.22)',
@@ -44,30 +45,29 @@ const theme = EditorView.theme({
   '.cm-foldPlaceholder': { backgroundColor: token('surface-strong'), border: 'none', color: token('fg-mute') },
 });
 
-/** Tab indents the selected lines, or moves the cursor to the next indent stop. */
+/** Visual column of `text`, with every tab reaching the next multiple of `tabSize`. */
+function columnOf(text: string, tabSize: number): number {
+  let column = 0;
+  for (const char of text) column += char === '\t' ? tabSize - (column % tabSize) : 1;
+  return column;
+}
+
+/** Tab indents the selected lines, or moves each cursor to its next indent stop. */
 const indentOrInsert: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
   if (state.selection.ranges.some((range) => !range.empty)) return indentMore(view);
-  const { head } = state.selection.main;
-  const column = head - state.doc.lineAt(head).from;
-  view.dispatch(state.replaceSelection(' '.repeat(INDENT - (column % INDENT))), {
-    scrollIntoView: true,
-    userEvent: 'input.indent',
+  const transaction = state.changeByRange((range) => {
+    const line = state.doc.lineAt(range.head);
+    const column = columnOf(line.text.slice(0, range.head - line.from), state.tabSize);
+    const changes = state.changes({ from: range.head, insert: ' '.repeat(INDENT - (column % INDENT)) });
+    return { changes, range: range.map(changes, 1) };
   });
+  view.dispatch(state.update(transaction, { scrollIntoView: true, userEvent: 'input.indent' }));
   return true;
 };
 
-/** Escape hands the next Tab back to the browser, so the keyboard can leave the editor. */
-const releaseTab: Command = (view) => {
-  view.setTabFocusMode(2000);
-  return false;
-};
-
-const editorKeymap = keymap.of([
-  { key: 'Tab', run: indentOrInsert, shift: indentLess },
-  { key: 'Escape', run: releaseTab },
-]);
+const editorKeymap = keymap.of([{ key: 'Tab', run: indentOrInsert, shift: indentLess }]);
 
 interface CodeEditorProps {
   initialValue: string;
@@ -89,7 +89,6 @@ export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code e
       doc: initial.current,
       parent: host.current,
       extensions: [
-        // Ahead of the basic setup, so Escape is seen before its own bindings.
         editorKeymap,
         basicSetup,
         indentUnit.of(' '.repeat(INDENT)),
@@ -106,11 +105,16 @@ export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code e
   }, [ariaLabel, hintId]);
 
   return (
-    <>
+    <div className="group">
       <div ref={host} data-testid="code-editor" className="min-h-[320px] [&_.cm-editor]:min-h-[320px]" />
-      <p id={hintId} className="sr-only">
+      {/* Always in the layout, so focusing the editor does not move the page. */}
+      <p
+        id={hintId}
+        data-testid="editor-keyboard-hint"
+        className="bg-surface px-4 pb-2 pt-1 text-right font-sans text-[11px] text-fg-mute opacity-0 transition-opacity duration-150 group-focus-within:opacity-100"
+      >
         Tab indents. Press Escape, then Tab, to leave the editor.
       </p>
-    </>
+    </div>
   );
 }

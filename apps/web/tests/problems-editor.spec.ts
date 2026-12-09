@@ -143,6 +143,9 @@ test('renders code without ligatures, and leaves the statement typography alone'
   expect(prose).not.toBe('none');
 });
 
+/** The exact text of every line: `toHaveText` would collapse the spaces being counted. */
+const lines = (page: Page) => editor(page).locator('.cm-line').allTextContents();
+
 test('indents after a colon, and Tab indents by four spaces', async ({ page }) => {
   await openEditor(page);
   await editor(page).fill('');
@@ -151,27 +154,66 @@ test('indents after a colon, and Tab indents by four spaces', async ({ page }) =
   await editor(page).pressSequentially('y = 1');
   await page.keyboard.press('Tab');
   await editor(page).pressSequentially('# end');
-  await expect(editor(page).locator('.cm-line')).toHaveText(['def f(x):', '    y = 1   # end']);
+  await expect.poll(() => lines(page)).toEqual(['def f(x):', '    y = 1   # end']);
   await expect(editor(page)).toBeFocused();
 
   // With a selection, Tab indents the lines and Shift-Tab takes it back.
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Tab');
-  await expect(editor(page).locator('.cm-line')).toHaveText(['    def f(x):', '        y = 1   # end']);
+  await expect.poll(() => lines(page)).toEqual(['    def f(x):', '        y = 1   # end']);
   await page.keyboard.press('Shift+Tab');
-  await expect(editor(page).locator('.cm-line')).toHaveText(['def f(x):', '    y = 1   # end']);
+  await expect.poll(() => lines(page)).toEqual(['def f(x):', '    y = 1   # end']);
 });
 
-test('lets the keyboard leave the editor with Escape then Tab', async ({ page }) => {
+test('Tab takes every cursor to its own next stop, counting a tab character as its width', async ({ page }) => {
   await openEditor(page);
+  await editor(page).fill('\tq');
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('|');
+  await expect.poll(() => lines(page)).toEqual(['\tq   |']);
+
+  await editor(page).fill('a\nbbb\nccccc');
+  const rows = editor(page).locator('.cm-line');
+  // A click past the end of a line puts the cursor at its end; Control adds a cursor.
+  const pastTheEnd = async (index: number) => {
+    const box = (await rows.nth(index).boundingBox())!;
+    return { x: box.x + box.width - 8, y: box.y + box.height / 2 };
+  };
+  const [first, second, third] = [await pastTheEnd(0), await pastTheEnd(1), await pastTheEnd(2)];
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.down('ControlOrMeta');
+  await page.mouse.click(second.x, second.y);
+  await page.mouse.click(third.x, third.y);
+  await page.keyboard.up('ControlOrMeta');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('|');
+  await expect.poll(() => lines(page)).toEqual(['a   |', 'bbb |', 'ccccc   |']);
+});
+
+test('lets the keyboard leave the editor with Escape then Tab, and says so while it has focus', async ({ page }) => {
+  await openEditor(page);
+  const hint = page.getByTestId('editor-keyboard-hint');
+  await expect(hint).toHaveText('Tab indents. Press Escape, then Tab, to leave the editor.');
+  await expect(hint).toHaveCSS('opacity', '0');
+
   await editor(page).click();
+  await expect(hint).toHaveCSS('opacity', '1');
+  await expect(editor(page)).toHaveAccessibleDescription(/Escape, then Tab/);
+
   await page.keyboard.press('Tab');
   await expect(editor(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   await expect(editor(page)).not.toBeFocused();
-  await expect(editor(page)).toHaveAccessibleDescription(/Escape, then Tab/);
+  await expect(hint).toHaveCSS('opacity', '0');
 });
+
+/** Alpha of a computed colour: `rgb(...)` is opaque, `rgba(..., a)` carries it. */
+const alphaOf = (color: string) => {
+  const parts = color.match(/[\d.]+/g) ?? [];
+  return color.startsWith('rgba') && parts.length === 4 ? Number(parts[3]) : 1;
+};
 
 test('highlights the active line and the bracket that matches the cursor', async ({ page }) => {
   await openEditor(page);
@@ -189,3 +231,49 @@ test('highlights the active line and the bracket that matches the cursor', async
   expect(backgrounds.bracket).not.toBe(backgrounds.editor);
   expect(backgrounds.bracket).not.toBe('rgba(0, 0, 0, 0)');
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`shows a selection made on the cursor's line in the ${theme} theme`, async ({ page }) => {
+    await openEditor(page, theme);
+    await editor(page).fill('first = 1\ntotal = compute(values)\nlast = 3');
+
+    // What is painted for the selection, and the line it lies on.
+    const painted = () =>
+      editor(page).evaluate((content) => {
+        const root = content.closest('.cm-editor')!;
+        const line = content.querySelector('.cm-activeLine')!;
+        const lineBox = line.getBoundingClientRect();
+        const pieces = Array.from(root.querySelectorAll('.cm-selectionLayer .cm-selectionBackground')).map((piece) => {
+          const box = piece.getBoundingClientRect();
+          return { width: box.width, insideLine: box.top >= lineBox.top - 1 && box.bottom <= lineBox.bottom + 1 };
+        });
+        const piece = root.querySelector('.cm-selectionLayer .cm-selectionBackground');
+        return {
+          lineText: line.textContent,
+          lineBackground: getComputedStyle(line).backgroundColor,
+          selectionBackground: piece ? getComputedStyle(piece).backgroundColor : null,
+          pieces,
+        };
+      });
+
+    for (const select of [
+      () => editor(page).getByText('compute', { exact: true }).dblclick(),
+      async () => {
+        await page.keyboard.press('Home');
+        for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+      },
+    ]) {
+      await select();
+      await expect.poll(async () => (await painted()).pieces.length).toBe(1);
+      const state = await painted();
+      expect(state.lineText).toBe('total = compute(values)');
+      expect(state.pieces[0].insideLine).toBe(true);
+      expect(state.pieces[0].width).toBeGreaterThan(20);
+      // The selection is drawn under the lines, so the line over it must let it through.
+      const lineAlpha = alphaOf(state.lineBackground);
+      expect(lineAlpha).toBeGreaterThan(0);
+      expect(lineAlpha).toBeLessThan(0.5);
+      expect(alphaOf(state.selectionBackground!)).toBeGreaterThan(lineAlpha);
+    }
+  });
+}
