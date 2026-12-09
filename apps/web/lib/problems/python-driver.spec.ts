@@ -16,7 +16,7 @@ const QUIET = {
   stdout: '', stderr: '', stdoutTruncated: false, stderrTruncated: false, outputUnavailable: false, line: null, trace: [],
 };
 // What the driver handed over while cases ran, in order. Tests that read it empty it first.
-const forwarded: { stream: string; text: string }[] = [];
+const forwarded: { stream: string; text: string; full: boolean }[] = [];
 const forwardedText = (stream: string) => forwarded.filter((c) => c.stream === stream).map((c) => c.text).join('');
 type DriverConstraints = {
   forbidden?: { kind: string; names: string[]; message: string }[];
@@ -28,7 +28,7 @@ let run: (code: string, functionName: string, args: unknown[], constraints?: Dri
 beforeAll(async () => {
   const indexURL = `${dirname(createRequire(import.meta.url).resolve('pyodide/package.json'))}/`;
   run = installDriver(await loadPyodide({ indexURL }), {
-    onOutput: (stream: string, text: string) => void forwarded.push({ stream, text }),
+    onOutput: (stream: string, text: string, full: boolean) => void forwarded.push({ stream, text, full }),
   });
 }, 60_000);
 
@@ -242,6 +242,108 @@ describe('python driver: output', () => {
   });
 });
 
+describe('python driver: numbers of a custom case', () => {
+  const kind = 'def f(*xs):\n    return [[type(x).__name__, repr(x)] for x in xs]\n';
+
+  it('a float from 1e21 up arrives as the same float', () => {
+    expect(run(kind, 'f', [1e21, -2.5e30, 1.2345678901234567e21, 1e300]).actual).toEqual([
+      ['float', '1e+21'], ['float', '-2.5e+30'], ['float', '1.2345678901234568e+21'], ['float', '1e+300'],
+    ]);
+    // The same value: Python prints the shortest digits that read back as it.
+    expect(Number('1.2345678901234568e+21')).toBe(1.2345678901234567e21);
+  });
+
+  it('fractions and whole numbers within the safe integers arrive with their value', () => {
+    expect(run(kind, 'f', [0.1, 1e-300, 123456789.125, 2.0, 1e15, -1e-400]).actual).toEqual([
+      ['float', '0.1'], ['float', '1e-300'], ['float', '123456789.125'], ['int', '2'], ['int', '1000000000000000'], ['int', '0'],
+    ]);
+  });
+
+  it('a whole number between the safe integers and 1e21 would arrive as an integer with other digits', () => {
+    // The reason the custom case refuses these before running.
+    expect(run(kind, 'f', [1.2345678901234567e20]).actual).toEqual([['int', '123456789012345670000']]);
+    expect(BigInt(1.2345678901234567e20)).not.toBe(123456789012345670000n);
+  });
+});
+
+describe('python driver: the streams behave as text streams', () => {
+  // What each piece of code returns and prints. The first rows give the same
+  // on a driver that captures with io.StringIO; the last three are what a
+  // terminal gives.
+  it.each([
+    ["print to sys.stdout by name", "import sys\ndef f():\n    print(\"a\", 1, file=sys.stdout)\n    return 1\n", 1, "a 1\n"],
+    ["print with end and flush", "def f():\n    print(\"a\", end=\"\", flush=True)\n    print(\"b\", sep=\"-\", end=\"!\\n\")\n    return 1\n", 1, "ab!\n"],
+    ["writelines", "import sys\ndef f():\n    sys.stdout.writelines([\"a\\n\", \"b\", \"c\\n\"])\n    return 1\n", 1, "a\nbc\n"],
+    ["write returns the length", "import sys\ndef f():\n    return sys.stdout.write(\"abc\")\n", 3, "abc"],
+    ["a str subclass", "import sys\nfrom enum import Enum\nclass Color(str, Enum):\n    RED = \"red\"\nclass Name(str):\n    pass\ndef f():\n    sys.stdout.write(Color.RED)\n    sys.stdout.write(Name(\"|ana\\n\"))\n    print(Name(\"x\"), Color.RED.value)\n    return 1\n", 1, "red|ana\nx red\n"],
+    ["redirect_stdout inside the code", "import contextlib, io\ndef f():\n    print(\"before\")\n    buf = io.StringIO()\n    with contextlib.redirect_stdout(buf):\n        print(\"inside\")\n    print(\"after\", buf.getvalue().strip())\n    return 1\n", 1, "before\nafter inside\n"],
+    ["logging to sys.stdout", "import logging, sys\ndef f():\n    log = logging.getLogger(\"compat-a\")\n    log.propagate = False\n    handler = logging.StreamHandler(sys.stdout)\n    log.addHandler(handler)\n    log.warning(\"careful %s\", 1)\n    log.removeHandler(handler)\n    return 1\n", 1, "careful 1\n"],
+    ["traceback.print_exc to stdout", "import sys, traceback\ndef f():\n    try:\n        raise ValueError(\"boom\")\n    except ValueError:\n        traceback.print_exc(file=sys.stdout)\n    return 1\n", 1, "Traceback (most recent call last):\n  File \"solution.py\", line 4, in f\nValueError: boom\n"],
+    ["pprint", "from pprint import pprint\ndef f():\n    pprint({\"b\": [1, 2], \"a\": {\"k\": None}})\n    return 1\n", 1, "{'a': {'k': None}, 'b': [1, 2]}\n"],
+    ["isatty", "import sys\ndef f():\n    return [sys.stdout.isatty(), sys.stderr.isatty()]\n", [false, false], ""],
+    ["stream as a context manager", "import sys\ndef f():\n    with sys.stdout as out:\n        out.write(\"in\\n\")\n    return 1\n", 1, "in\n"],
+    ["what a text stream answers", "import io, sys\ndef f():\n    out = sys.stdout\n    try:\n        out.fileno()\n        fileno = \"number\"\n    except io.UnsupportedOperation:\n        fileno = \"unsupported\"\n    return [out.writable(), out.readable(), out.seekable(), out.closed, fileno, isinstance(out, io.TextIOBase), out.flush() is None]\n", [true, false, false, false, "unsupported", true, true], ""],
+    ["print of many kinds", "def f():\n    print(1, 2.5, None, True, [1, \"a\"], {\"k\": (1, 2)}, sep=\", \")\n    print()\n    print(\"tab\\tand unicode \\u00e7\\u00e3o \\U0001F600\")\n    return 1\n", 1, "1, 2.5, None, True, [1, 'a'], {'k': (1, 2)}\n\ntab\tand unicode \u00e7\u00e3o \ud83d\ude00\n"],
+    ["sys.stdout.write of an int fails", "import sys\ndef f():\n    try:\n        sys.stdout.write(5)\n    except TypeError:\n        return \"TypeError\"\n    return \"no error\"\n", "TypeError", ""],
+    ["print to stderr leaves stdout alone", "import sys\ndef f():\n    print(\"e\", file=sys.stderr)\n    print(\"o\")\n    return 1\n", 1, "o\n"],
+  ] as [string, string, unknown, string][])('%s', (_label, code, actual, stdout) => {
+    const out = run(code, 'f', []);
+    expect(out).toMatchObject({ ok: true, actual, error: null, stdout });
+  });
+
+  it('warnings and uncaught-traceback helpers write to the error stream', () => {
+    const out = run('import warnings, traceback\ndef f():\n    warnings.warn("old call")\n    try:\n        raise KeyError("k")\n    except KeyError:\n        traceback.print_exc()\n    return 1\n', 'f', []);
+    expect(out).toMatchObject({ ok: true, actual: 1, stdout: '' });
+    expect(out.stderr).toContain('UserWarning: old call');
+    expect(out.stderr).toContain("KeyError: 'k'");
+  });
+
+  it('logging.basicConfig bound to the stream writes to every case', () => {
+    const code = 'import logging, sys\ndef f(x):\n    logging.basicConfig(stream=sys.stdout, force=True, format="%(message)s")\n    logging.warning("case %s", x)\n    return x\n';
+    expect(run(code, 'f', [1]).stdout).toBe('case 1\n');
+    expect(run(code, 'f', [2]).stdout).toBe('case 2\n');
+    run('import logging\ndef f():\n    logging.basicConfig(force=True)\n    return 1\n', 'f', []);
+  });
+
+  it('a subclass of str counts toward the limit as the text it holds', () => {
+    const code = `import sys\nclass Name(str):\n    pass\ndef f():\n    sys.stdout.write(Name("x" * ${OUTPUT_LIMIT + 5}))\n    return 1\n`;
+    const out = run(code, 'f', []);
+    expect(out).toMatchObject({ ok: true, stdoutTruncated: true });
+    expect(out.stdout).toBe('x'.repeat(OUTPUT_LIMIT));
+  });
+});
+
+describe('python driver: a write function kept from an earlier case', () => {
+  it('writes nothing and changes nothing in the case that is running', () => {
+    const first = `import sys, builtins\ndef f():\n    builtins.w = sys.stdout.write\n    print("x" * ${OUTPUT_LIMIT + 1})\n    return 1\n`;
+    expect(run(first, 'f', [])).toMatchObject({ ok: true, stdoutTruncated: true });
+    forwarded.length = 0;
+    const second = 'import builtins\ndef f():\n    print("before")\n    n = builtins.w("stale\\n")\n    print("after")\n    return n\n';
+    expect(run(second, 'f', [])).toEqual({ ok: true, actual: 6, error: null, violation: null, ...QUIET, stdout: 'before\nafter\n' });
+    expect(forwardedText('stdout')).toBe('before\nafter\n');
+  });
+
+  it('the same for one kept from a case that did not fill its stream', () => {
+    const first = 'import sys, builtins\ndef f():\n    builtins.w = sys.stdout.write\n    builtins.e = sys.stderr.write\n    print("one")\n    return 1\n';
+    expect(run(first, 'f', [])).toMatchObject({ ok: true, stdout: 'one\n' });
+    forwarded.length = 0;
+    const second = 'import builtins\ndef f():\n    print("before")\n    builtins.w("stale\\n")\n    builtins.w("")\n    builtins.e("stale\\n")\n    print("after")\n    return 1\n';
+    expect(run(second, 'f', [])).toEqual({ ok: true, actual: 1, error: null, violation: null, ...QUIET, stdout: 'before\nafter\n' });
+    expect(forwarded.map((c) => c.text)).toEqual(['before\n', 'after\n']);
+    run('import builtins\ndef f():\n    del builtins.w, builtins.e\n', 'f', []);
+  });
+
+  it('a write function kept after the stream filled costs little to call', () => {
+    const code = `import sys\ndef f():\n    w = sys.stdout.write\n    for i in range(1_000_000):\n        w("line\\n")\n    return 1\n`;
+    const started = performance.now();
+    const out = run(code, 'f', []);
+    const elapsed = performance.now() - started;
+    expect(out).toMatchObject({ ok: true, stdoutTruncated: true });
+    // About 0.1 s on a development machine.
+    expect(elapsed).toBeLessThan(2_000);
+  });
+});
+
 describe('python driver: output handed over while a case runs', () => {
   it('hands over what a short case wrote, as it is written, per stream', () => {
     forwarded.length = 0;
@@ -249,8 +351,9 @@ describe('python driver: output handed over while a case runs', () => {
     expect(out).toMatchObject({ stdout: 'a 1\nb\n', stderr: 'warn\n' });
     expect(forwardedText('stdout')).toBe('a 1\nb\n');
     expect(forwardedText('stderr')).toBe('warn\n');
-    // The first writes are not held back: one piece per write.
-    expect(forwarded.filter((c) => c.stream === 'stdout').map((c) => c.text)).toEqual(['a', ' ', '1', '\n', 'b', '\n']);
+    // One piece per line, handed over when the line ends.
+    expect(forwarded.filter((c) => c.stream === 'stdout').map((c) => c.text)).toEqual(['a 1\n', 'b\n']);
+    expect(forwarded.every((c) => c.full === false)).toBe(true);
   });
 
   it('hands over nothing for a case that writes nothing', () => {
@@ -259,12 +362,42 @@ describe('python driver: output handed over while a case runs', () => {
     expect(forwarded).toEqual([]);
   });
 
-  it('a long loop is handed over in few pieces, up to the limit and no further', () => {
+  it('a long loop is handed over up to the limit and no further, and the last piece says the stream is full', () => {
     forwarded.length = 0;
     const out = run('def f():\n    for i in range(200_000):\n        print("line", i)\n    return 1\n', 'f', []);
     expect(out.stdoutTruncated).toBe(true);
     expect(forwardedText('stdout')).toBe(out.stdout);
-    expect(forwarded.length).toBeLessThan(120);
+    // At most one piece per line that fits, and one that says it is full.
+    expect(forwarded.length).toBeLessThan(OUTPUT_LIMIT / 7 + 2);
+    expect(forwarded.map((c) => c.full).lastIndexOf(false)).toBe(forwarded.length - 2);
+    expect(forwarded.at(-1)).toMatchObject({ stream: 'stdout', full: true });
+  });
+
+  it('every line is handed over as it ends: a case that stops later has shown all of them', () => {
+    forwarded.length = 0;
+    // What is handed over by the time the loop would start is all 100 lines.
+    run('def f():\n    for i in range(100):\n        print(i)\n    return len([c for c in range(10)])\n', 'f', []);
+    const lines = Array.from({ length: 100 }, (_, i) => `${i}\n`);
+    expect(forwarded.map((c) => c.text)).toEqual(lines);
+  });
+
+  it('text that does not end a line is handed over by size', () => {
+    forwarded.length = 0;
+    const out = run('import sys\ndef f():\n    for i in range(300):\n        sys.stdout.write("abcdefghij")\n    return 1\n', 'f', []);
+    expect(out.stdout).toHaveLength(3_000);
+    // 1,000 characters at a time; what is left stays with the result of the case.
+    expect(forwarded.map((c) => c.text.length)).toEqual([1_000, 1_000, 1_000]);
+  });
+
+  it.each(['stdout', 'stderr'])('says that %s is full when it fills, even with nothing left to hand over', (stream) => {
+    forwarded.length = 0;
+    const target = stream === 'stdout' ? 'sys.stdout' : 'sys.stderr';
+    const out = run(`import sys\ndef f():\n    for i in range(${OUTPUT_LIMIT}):\n        print("x", file=${target})\n    return 1\n`, 'f', []);
+    expect(out[stream === 'stdout' ? 'stdoutTruncated' : 'stderrTruncated']).toBe(true);
+    expect(forwarded.every((c) => c.stream === stream)).toBe(true);
+    expect(forwarded.filter((c) => c.full)).toEqual([{ stream, text: '', full: true }]);
+    expect(forwarded.at(-1)?.full).toBe(true);
+    expect(forwardedText(stream)).toBe('x\n'.repeat(OUTPUT_LIMIT / 2));
   });
 
   it('what was written before an error is handed over', () => {
@@ -291,14 +424,22 @@ describe('python driver: a case that reaches into its output streams', () => {
     expect(`${out.error} ${out.stdout} ${out.stderr}`).not.toMatch(/__ics|<exec>|IcsStream\b.*line \d+, in/);
   };
 
-  it('an attribute the stream does not have is an error on the line that used it', () => {
-    for (const statement of ['sys.stdout.parts.append(5)', 'sys.stdout.text = None', 'sys.stdout.limit = 10**9']) {
-      const out = run(`import sys\ndef f():\n    print("before")\n    ${statement}\n    return 1\n`, 'f', []);
-      expect(out).toMatchObject({ ok: false, actual: null, line: 4, stdout: 'before\n', outputUnavailable: false });
-      expect(out.error).toMatch(/^AttributeError: .* \(line 4\)$/);
-      noDriverInside(out);
+  it('reading an attribute the stream does not have is an error on the line that used it', () => {
+    const out = run('import sys\ndef f():\n    print("before")\n    sys.stdout.parts.append(5)\n    return 1\n', 'f', []);
+    expect(out).toMatchObject({ ok: false, actual: null, line: 4, stdout: 'before\n', outputUnavailable: false });
+    expect(out.error).toMatch(/^AttributeError: .* \(line 4\)$/);
+    noDriverInside(out);
+    expectNextCaseCaptures();
+  });
+
+  it('an attribute set on the stream changes nothing and is gone for the next case', () => {
+    for (const statement of ['sys.stdout.text = None', 'sys.stdout.limit = 10**9', 'sys.stdout.flush = None']) {
+      const out = run(`import sys\ndef f():\n    print("before")\n    ${statement}\n    print("after")\n    return 1\n`, 'f', []);
+      expect(out).toMatchObject({ ok: true, actual: 1, stdout: 'before\nafter\n', outputUnavailable: false });
       expectNextCaseCaptures();
     }
+    const probe = 'import sys\ndef f():\n    print("x", flush=True)\n    return [hasattr(sys.stdout, "text"), hasattr(sys.stdout, "limit")]\n';
+    expect(run(probe, 'f', [])).toMatchObject({ ok: true, actual: [false, false], stdout: 'x\n' });
   });
 
   it('the limit holds for code that tried to raise it', () => {

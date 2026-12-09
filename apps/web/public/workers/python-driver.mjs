@@ -26,6 +26,7 @@ export const NAME_LIMIT = 200;
 
 export const DRIVER = `
 import ast
+import io
 import json
 import os
 import sys
@@ -36,43 +37,40 @@ __ICS_SOURCE = "solution.py"
 __ICS_OUTPUT_LIMIT = ${OUTPUT_LIMIT}
 __ICS_TRACE_LIMIT = ${TRACE_LIMIT}
 __ICS_NAME_LIMIT = ${NAME_LIMIT}
-# Output is handed over as it is written for the first writes of a case, then
-# once this many characters or this much time have gone by since the last time.
-__ICS_EAGER_WRITES = 64
+# Output is handed over at every write that ends a line. Text that does not
+# end a line is handed over once this many characters or this much time have
+# gone by since the last time.
 __ICS_FORWARD_CHARS = 1000
 __ICS_FORWARD_SECONDS = 0.1
 
 
-class IcsStream:
-    # What the code sees as sys.stdout and sys.stderr. One object per stream
-    # lives as long as the interpreter, so a logging handler bound to it
-    # writes to whichever case is running. Its only state is where writes go;
-    # the text of a case is kept outside it, by __ics_capture.
+class IcsStream(io.TextIOBase):
+    # What the code sees as sys.stdout and sys.stderr: a text stream that is
+    # only written to. One object per stream lives as long as the interpreter,
+    # so a logging handler bound to it writes to whichever case is running.
+    # Its only state is where writes go; the text of a case is kept outside
+    # it, by __ics_capture.
     __slots__ = ("write",)
     encoding = "utf-8"
     errors = "strict"
+    newlines = None
+    line_buffering = False
     closed = False
 
     def flush(self):
         pass
 
+    def close(self):
+        pass
+
     def writable(self):
         return True
-
-    def readable(self):
-        return False
-
-    def seekable(self):
-        return False
 
     def isatty(self):
         return False
 
-    def close(self):
-        pass
 
-
-# The class as defined above, put back before every case.
+# Streams are set up before every case.
 __ICS_STREAM_CLASS = IcsStream
 __ICS_STREAM_ATTRS = dict(vars(IcsStream))
 __ICS_SET_WRITE = __ICS_STREAM_ATTRS["write"].__set__
@@ -104,8 +102,14 @@ def __ics_streams():
             except Exception:
                 pass
     for name in ("stdout", "stderr"):
-        if type(__ICS_STREAMS.get(name)) is not cls:
+        stream = __ICS_STREAMS.get(name)
+        if type(stream) is not cls:
             __ICS_STREAMS[name] = cls()
+        else:
+            # Attributes a case set on the stream do not reach the next one.
+            extra = getattr(stream, "__dict__", None)
+            if extra:
+                extra.clear()
     return __ICS_STREAMS["stdout"], __ICS_STREAMS["stderr"]
 
 
@@ -124,9 +128,11 @@ def __ics_fit(text, limit):
 
 
 def __ics_capture(stream, name, emit, sink):
-    # Points the stream at a new capture and returns a function that reads it:
-    # (text, truncated). The text and the room left live here, not on the
-    # stream. Once the stream is full its writes go straight to the sink.
+    # Points the stream at a new capture and returns two functions: one reads
+    # it, as (text, truncated), and one ends it. The text and the room left
+    # live here, not on the stream. Once the stream is full its writes go
+    # straight to the sink. After the capture ended, its write function keeps
+    # nothing and hands nothing over.
     limit = __ICS_OUTPUT_LIMIT
     set_write = __ICS_SET_WRITE
     now = time.monotonic
@@ -134,42 +140,49 @@ def __ics_capture(stream, name, emit, sink):
     append = parts.append
     room = limit
     truncated = False
+    # True once the capture takes no more text: it is full, or it ended.
+    done = False
     forwarded = 0
-    eager = __ICS_EAGER_WRITES
     waiting = 0
     last = now()
 
-    def forward():
+    def forward(full=False):
         nonlocal forwarded, waiting, last, emit
         waiting = 0
         last = now()
-        if emit is None or forwarded >= len(parts):
+        if emit is None or (forwarded >= len(parts) and not full):
             return
         chunk = "".join(parts[forwarded:])
         forwarded = len(parts)
         try:
-            emit(name, chunk)
+            emit(name, chunk, full)
         except BaseException:
             emit = None
 
     def write(text):
-        nonlocal room, truncated, eager, waiting
+        nonlocal room, truncated, done, waiting
+        if done:
+            return len(text)
         if type(text) is not str:
-            raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+            if not isinstance(text, str):
+                raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+            # A subclass of str is written as the text it holds.
+            text = str.__str__(text)
         size = len(text)
         if size > room:
             if room > 0:
                 append(text[:room])
-                room = 0
+            room = -1
             truncated = True
+            done = True
             set_write(stream, sink)
-            forward()
+            # Says that the stream is full, with what was not handed over yet.
+            forward(True)
             return size
         room -= size
         append(text)
         if emit is not None:
-            if eager > 0:
-                eager -= 1
+            if text[-1:] == "\\n":
                 forward()
             else:
                 waiting += size
@@ -178,14 +191,18 @@ def __ics_capture(stream, name, emit, sink):
         return size
 
     def read():
-        # Checked again on the way out, so the limit holds whatever the case
-        # did to this capture.
+        # The limit is applied again when the text is read.
         text = "".join(parts)
         fitted, cut = __ics_fit(text[:limit], limit)
         return fitted, truncated is True or cut or len(text) > limit
 
+    def end():
+        nonlocal room, done
+        room = -1
+        done = True
+
     set_write(stream, write)
-    return read
+    return read, end
 
 
 def __ics_line(value):
@@ -287,8 +304,8 @@ def __ics_find_forbidden(code, rules):
 def __ics_execute(code, function_name, args_json, constraints_json, emit):
     out, err = __ics_streams()
     sink = __ics_sink()
-    read_out = __ics_capture(out, "stdout", emit, sink)
-    read_err = __ics_capture(err, "stderr", emit, sink)
+    read_out, end_out = __ics_capture(out, "stdout", emit, sink)
+    read_err, end_err = __ics_capture(err, "stderr", emit, sink)
     result = None
     error = None
     violation = None
@@ -336,7 +353,10 @@ def __ics_execute(code, function_name, args_json, constraints_json, emit):
     except BaseException:
         payload.update(stdout="", stderr="", stdoutTruncated=False, stderrTruncated=False, outputUnavailable=True)
     finally:
-        # Nothing written between cases is kept.
+        # Nothing written between cases is kept, through the streams or
+        # through a write function of this case.
+        end_out()
+        end_err()
         __ICS_SET_WRITE(out, sink)
         __ICS_SET_WRITE(err, sink)
     return json.dumps(payload)
@@ -366,8 +386,9 @@ def __ics_run_case(code, function_name, args_json, constraints_json="null", emit
 
 /**
  * Defines the driver in a loaded interpreter and returns a function that runs
- * one case. `onOutput(stream, text)` receives what the case writes while it
- * runs: `stream` is "stdout" or "stderr".
+ * one case. `onOutput(stream, text, full)` receives what the case writes while
+ * it runs: `stream` is "stdout" or "stderr", and `full` is true when the
+ * stream reached OUTPUT_LIMIT and keeps no more text.
  */
 export function installDriver(pyodide, { onOutput } = {}) {
   pyodide.runPython(DRIVER);
