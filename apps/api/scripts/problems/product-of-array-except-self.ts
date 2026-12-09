@@ -2,26 +2,30 @@ import type { ProblemSeed } from './types';
 
 // The official algorithm, used to derive the expected output of the generated case.
 function productExceptSelf(nums: number[]): number[] {
-  const answer = new Array<number>(nums.length).fill(1);
   let prefix = 1;
-  for (let i = 0; i < nums.length; i++) {
-    answer[i] = prefix;
-    prefix *= nums[i];
-  }
+  const answer = nums.map((value) => {
+    const before = prefix;
+    prefix *= value;
+    return before;
+  });
   let suffix = 1;
-  for (let i = nums.length - 1; i >= 0; i--) {
-    answer[i] *= suffix;
-    suffix *= nums[i];
-  }
-  // -0 and 0 are the same integer; JSON has only 0.
-  return answer.map((x) => x + 0);
+  return answer
+    .reverse()
+    .map((before, i) => {
+      const product = before * suffix;
+      suffix *= nums[nums.length - 1 - i] ?? 1;
+      // -0 and 0 are the same integer; JSON has only 0.
+      return product + 0;
+    })
+    .reverse();
 }
 
 // Largest allowed input: 10^5 elements, every third one -1, two 2s, the rest
 // 1, so every product stays within [-4, 4].
-const LARGE_INPUT = Array.from({ length: 100_000 }, (_, i) => (i % 3 === 0 ? -1 : 1));
-LARGE_INPUT[1_000] = 2;
-LARGE_INPUT[77_777] = 2;
+const LARGE_INPUT = Array.from({ length: 100_000 }, (_, i): number => {
+  if (i === 1_000 || i === 77_777) return 2;
+  return i % 3 === 0 ? -1 : 1;
+});
 
 export const productOfArrayExceptSelf: ProblemSeed = {
   slug: 'product-of-array-except-self',
