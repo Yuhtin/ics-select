@@ -15,11 +15,13 @@ function maxArea(height: number[]): number {
   return best;
 }
 
-// Largest allowed input: 10^5 walls with scrambled heights below 10^4.
-const SCRAMBLED = Array.from({ length: 100_000 }, (_, i) => (i * 7919) % 9_973);
+// 7 * 10^4 walls that rise slowly over the first 42000 positions and fall
+// faster over the rest: almost every wall on the way up is taller than all
+// the walls before it.
+const PEAK = Array.from({ length: 70_000 }, (_, i) => (i < 42_000 ? Math.floor(i / 5) : Math.floor(((69_999 - i) * 3) / 10)));
 
-// 5 * 10^4 walls that rise to the middle of the list and fall back.
-const PEAK = Array.from({ length: 50_000 }, (_, i) => Math.floor(Math.min(i, 49_999 - i) / 3));
+// 5000 walls with scrambled heights below 10^4.
+const SCRAMBLED = Array.from({ length: 5_000 }, (_, i) => (i * 7919) % 9_973);
 
 export const containerWithMostWater: ProblemSeed = {
   slug: 'container-with-most-water',
@@ -93,7 +95,7 @@ Tempo \`O(n)\`. Espaço extra \`O(1)\`.`,
     { args: [[2, 10, 1, 1, 1, 1, 10, 2]], expected: 50 },
     { args: [[1, 3, 2, 5, 25, 24, 5]], expected: 24 },
     { args: [[0, 0, 5, 0, 0]], expected: 0 },
-    { args: [SCRAMBLED], expected: maxArea(SCRAMBLED) },
     { args: [PEAK], expected: maxArea(PEAK) },
+    { args: [SCRAMBLED], expected: maxArea(SCRAMBLED) },
   ],
 };
