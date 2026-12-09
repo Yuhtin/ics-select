@@ -128,20 +128,62 @@ export const isPythonIdentifier = (name: unknown): name is string =>
   typeof name === 'string' && PYTHON_IDENTIFIER.test(name) && !PYTHON_KEYWORDS.has(name);
 
 /**
- * Parameter names of `def <functionName>(...)` in `code`, in order, or null
- * when the code has no such definition. Annotations and defaults are left
+ * `code` with every comment and every string literal (single, double or
+ * triple quoted, with or without a prefix) replaced by spaces. Line breaks
+ * and columns stay where they were, so what is left is only code.
+ */
+export function stripPythonCommentsAndStrings(code: string): string {
+  let out = '';
+  let i = 0;
+  const blank = (to: number) => {
+    for (; i < to; i += 1) out += code[i] === '\n' ? '\n' : ' ';
+  };
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '#') {
+      const lineEnd = code.indexOf('\n', i);
+      blank(lineEnd < 0 ? code.length : lineEnd);
+    } else if (ch === '"' || ch === "'") {
+      const quote = code.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      let j = i + quote.length;
+      while (j < code.length && !code.startsWith(quote, j)) {
+        // A single-quoted literal ends with its line at the latest.
+        if (quote.length === 1 && code[j] === '\n') break;
+        // The character after a backslash never closes the literal.
+        j += code[j] === '\\' ? 2 : 1;
+      }
+      blank(Math.min(code.length, code.startsWith(quote, j) ? j + quote.length : j));
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Parameter names, in order, of the top-level `def <functionName>(...)` in
+ * `code`, or null when the code has no such definition. Only a `def` that
+ * starts a line at column 0 counts: text inside a comment or a string and a
+ * function nested in another one do not. Annotations and defaults are left
  * out; the `/` and `*` markers are not parameters.
  */
 export function pythonParamNames(code: string, functionName: string): string[] | null {
-  const opening = `def ${functionName}(`;
-  const start = code.indexOf(opening);
-  if (start < 0) return null;
+  const source = stripPythonCommentsAndStrings(code);
+  const def = new RegExp(`^def[ \\t]+${escapeRegExp(functionName)}[ \\t]*\\(`, 'm').exec(source);
+  if (!def) return null;
+
   const names: string[] = [];
   let depth = 0;
+  // Parameter lists of lambdas opened in a default value and not yet closed
+  // by their `:`; a comma inside one does not end the parameter.
+  let openLambdas = 0;
   let current = '';
-  for (let i = start + opening.length; i < code.length; i += 1) {
-    const ch = code[i];
-    if (depth === 0 && (ch === ')' || ch === ',')) {
+  for (let i = def.index + def[0].length; i < source.length; i += 1) {
+    const ch = source[i];
+    if (depth === 0 && openLambdas === 0 && (ch === ')' || ch === ',')) {
       const name = (current.split(/[:=]/)[0] ?? '').trim().replace(/^\*+/, '');
       if (name !== '' && name !== '/') names.push(name);
       current = '';
@@ -150,6 +192,8 @@ export function pythonParamNames(code: string, functionName: string): string[] |
     }
     if (ch === '(' || ch === '[' || ch === '{') depth += 1;
     else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+    else if (depth === 0 && ch === ':' && openLambdas > 0) openLambdas -= 1;
+    else if (depth === 0 && /(^|[^A-Za-z0-9_])lambda$/.test(current + ch) && !/[A-Za-z0-9_]/.test(source[i + 1] ?? '')) openLambdas += 1;
     current += ch;
   }
   // The parameter list never closes.
@@ -211,17 +255,16 @@ function checkCode(p: ProblemSeed, issue: Report): void {
     issue('functionName', `"${p.functionName}" is not a Python identifier made of ASCII letters, digits and "_" (keywords excluded)`);
     return;
   }
-  const missing = `does not define the declared function (no "def ${p.functionName}(...)")`;
-  const starterParams = pythonParamNames(p.starterCode, p.functionName);
-  if (starterParams === null) {
-    issue('starterCode', missing);
-  } else {
-    const declared = p.params.map((param) => param.name);
-    if (starterParams.join(',') !== declared.join(',')) {
-      issue('starterCode', `parameters (${starterParams.join(', ')}) do not match params (${declared.join(', ')}) in name and order`);
+  const declared = p.params.map((param) => param.name);
+  // The starter code and the official solution are held to the same signature.
+  for (const field of ['starterCode', 'solutionCode'] as const) {
+    const found = pythonParamNames(p[field], p.functionName);
+    if (found === null) {
+      issue(field, `does not define the declared function (no top-level "def ${p.functionName}(...)")`);
+    } else if (found.join(',') !== declared.join(',')) {
+      issue(field, `parameters (${found.join(', ')}) do not match params (${declared.join(', ')}) in name and order`);
     }
   }
-  if (pythonParamNames(p.solutionCode, p.functionName) === null) issue('solutionCode', missing);
 }
 
 function checkComparison(p: ProblemSeed, issue: Report): void {

@@ -8,6 +8,7 @@ import {
   problemSeedIssues,
   problemSetIssues,
   pythonParamNames,
+  stripPythonCommentsAndStrings,
   validateProblemSeed,
   type ProblemCaseSeed,
   type ProblemSeed,
@@ -71,7 +72,45 @@ describe('isPythonIdentifier', () => {
   });
 });
 
+describe('stripPythonCommentsAndStrings', () => {
+  it.each<[string, string, string]>([
+    ['a comment', 'x = 1  # def f(a)\ny = 2', 'x = 1            \ny = 2'],
+    ['a double-quoted string', 'x = "def f(a)"', 'x =           '],
+    ['a single-quoted string', "x = 'a, b'", 'x =       '],
+    ['an escaped quote inside a string', 'x = "a\\"b" + c', 'x =        + c'],
+    ['a hash inside a string', 'x = "#" + c  # note', 'x =     + c        '],
+    ['a quote inside a comment', "x = 1  # it's\ny = 2", 'x = 1        \ny = 2'],
+    ['a triple-quoted string, keeping its line breaks', 'x = """a\n"b"\nc""" + d', 'x =     \n   \n     + d'],
+    ["a triple-quoted string with single quotes", "x = '''a\nb'''", 'x =     \n    '],
+    ['a prefixed string, keeping the prefix', 'x = rb"\\d" + f"{y}"', 'x = rb     + f     '],
+    ['a string left open at the end of its line', 'x = "abc\ny = 2', 'x =     \ny = 2'],
+  ])('blanks %s', (_label, code, stripped) => {
+    expect(stripPythonCommentsAndStrings(code)).toBe(stripped);
+  });
+});
+
 describe('pythonParamNames', () => {
+  it.each<[string, string, string[] | null]>([
+    ['a space before the parenthesis', 'def f (a, b):\n    pass', ['a', 'b']],
+    ['extra spaces', 'def   f(  a ,  b  ) :\n    pass', ['a', 'b']],
+    ['an older name in a comment above the definition', '# def old_f(x, y)\ndef f(a, b):\n    pass', ['a', 'b']],
+    ['a helper before the function', 'def helper(x):\n    return x\n\ndef f(a):\n    return helper(a)', ['a']],
+    ['a helper after the function', 'def f(a):\n    return helper(a)\n\ndef helper(x, y):\n    return x', ['a']],
+    ['a nested type hint', 'def f(pairs: dict[str, list[int]], k: int) -> list[int]:\n    pass', ['pairs', 'k']],
+    ['a default holding a comma in a string', 'def f(text, sep=",", end=\'),\'):\n    pass', ['text', 'sep', 'end']],
+    ['a default holding a lambda', 'def f(items, key=lambda a, b: a, reverse=False):\n    pass', ['items', 'key', 'reverse']],
+    ['a default holding a tuple', 'def f(a, pair=(1, 2), b=[3, 4]):\n    pass', ['a', 'pair', 'b']],
+    ['a signature over several lines with comments', 'def f(\n    a: int,  # first, the count\n    b: int,  # then (the) limit\n) -> int:\n    pass', ['a', 'b']],
+    ['a definition only inside a docstring', 'def g(a):\n    """\ndef f(a, b):\n    """\n    return a', null],
+    ['a definition only inside a comment', '# def f(a, b):\ndef g(a, b):\n    pass', null],
+    ['a definition only inside a string', "TEXT = '''\ndef f(a, b):\n    pass\n'''", null],
+    ['a definition nested in another function', 'def g(a, b):\n    def f(a, b):\n        return a\n    return f(a, b)', null],
+    ['a method of a class', 'class Solution:\n    def f(self, a):\n        pass', null],
+    ['a longer name with the same start', 'def f_helper(a):\n    pass', null],
+  ])('%s', (_label, code, names) => {
+    expect(pythonParamNames(code, 'f')).toEqual(names);
+  });
+
   it.each<[string, string[] | null]>([
     ['def f(a, b):\n    pass', ['a', 'b']],
     ['def f():\n    pass', []],
@@ -120,14 +159,48 @@ describe('problemSeedIssues', () => {
 
   it('requires the starter code to define the declared function', () => {
     expect(lines(seed({ starterCode: 'def other(a, b):\n    pass' }))).toEqual([
-      'sum: starterCode: does not define the declared function (no "def add(...)")',
+      'sum: starterCode: does not define the declared function (no top-level "def add(...)")',
     ]);
   });
 
   it('requires the solution to define the declared function', () => {
     expect(lines(seed({ solutionCode: 'def other(a, b):\n    return a + b\n' }))).toEqual([
-      'sum: solutionCode: does not define the declared function (no "def add(...)")',
+      'sum: solutionCode: does not define the declared function (no top-level "def add(...)")',
     ]);
+  });
+
+  it('does not take a definition inside a docstring for the function', () => {
+    const solutionCode = 'def other(a, b):\n    """\ndef add(a, b):\n    """\n    return a + b\n';
+    expect(lines(seed({ solutionCode }))).toEqual([
+      'sum: solutionCode: does not define the declared function (no top-level "def add(...)")',
+    ]);
+  });
+
+  it('does not take a definition inside a comment for the function', () => {
+    expect(lines(seed({ starterCode: '# def add(a, b):\ndef other(a, b):\n    pass' }))).toEqual([
+      'sum: starterCode: does not define the declared function (no top-level "def add(...)")',
+    ]);
+  });
+
+  it('does not take a definition nested in another function for the function', () => {
+    const solutionCode = 'def outer(a, b):\n    def add(a, b):\n        return a + b\n    return add(a, b)\n';
+    expect(lines(seed({ solutionCode }))).toEqual([
+      'sum: solutionCode: does not define the declared function (no top-level "def add(...)")',
+    ]);
+  });
+
+  it('requires the solution parameters to match params', () => {
+    expect(lines(seed({ solutionCode: 'def add(b, a):\n    return a + b\n' }))).toEqual([
+      'sum: solutionCode: parameters (b, a) do not match params (a, b) in name and order',
+    ]);
+    expect(lines(seed({ solutionCode: 'def add(a, b, carry=0):\n    return a + b\n' }))).toEqual([
+      'sum: solutionCode: parameters (a, b, carry) do not match params (a, b) in name and order',
+    ]);
+  });
+
+  it('accepts helpers, comments and spacing around the definition', () => {
+    const solutionCode = '# def old_add(x, y)\ndef helper(x):\n    return x\n\ndef add (a, b):\n    return helper(a) + b\n\ndef unused(z):\n    return z\n';
+    expect(lines(seed({ solutionCode, starterCode: 'def  add( a , b ):\n    pass' }))).toEqual([]);
   });
 
   it.each([
