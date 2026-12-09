@@ -5,14 +5,13 @@
 // A problem may come with constraints, passed as data:
 //   { forbidden: [{ kind, names, message }], immutableArgs: [{ index, name }] }
 // Forbidden constructs are looked up in the syntax tree of the code before
-// anything runs. Arguments listed in immutableArgs are compared with a copy
-// taken before the call. Either one ends the case with a violation message
+// anything runs. Arguments listed in immutableArgs are compared, after the
+// call, with the same arguments decoded again from the JSON input. Either one ends the case with a violation message
 // instead of a return value.
 
 export const DRIVER = `
 import ast
 import contextlib
-import copy
 import io
 import json
 import traceback
@@ -123,15 +122,13 @@ def __ics_run_case(code, function_name, args_json, constraints_json="null"):
                 if not callable(fn):
                     raise NameError(f"function '{function_name}' is not defined")
                 args = json.loads(args_json)
-                protected = [
-                    (arg["name"], arg["index"], copy.deepcopy(args[arg["index"]]))
-                    for arg in constraints.get("immutableArgs") or []
-                    if arg["index"] < len(args)
-                ]
                 value = fn(*args)
-                for name, index, before in protected:
-                    if args[index] != before:
-                        violation = f"This problem does not allow modifying the argument '{name}'."
+                protected = constraints.get("immutableArgs") or []
+                original = json.loads(args_json) if protected else args
+                for arg in protected:
+                    index = arg["index"]
+                    if index < len(args) and args[index] != original[index]:
+                        violation = f"This problem does not allow modifying the argument '{arg['name']}'."
                         break
                 else:
                     result = __ics_serialize(value)
