@@ -9,7 +9,8 @@
 //   in : { id, code, functionName, args, constraints }
 //   out: { type: 'ready' }
 //        { type: 'init-error', message }
-//        { type: 'result', id, ok, actual, error, violation, stdout, elapsedMs, fatal }
+//        { type: 'result', id, ok, actual, error, violation, stdout, stderr,
+//          stdoutTruncated, stderrTruncated, line, trace, elapsedMs, fatal }
 
 import { PYODIDE_INDEX_URL } from '../pyodide/index.mjs';
 import { installDriver } from './python-driver.mjs';

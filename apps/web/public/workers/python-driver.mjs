@@ -8,6 +8,17 @@
 // anything runs. Arguments listed in immutableArgs are compared, after the
 // call, with the same arguments decoded again from the JSON input. Either one ends the case with a violation message
 // instead of a return value.
+//
+// What the code writes to stdout and stderr is kept per case, up to
+// OUTPUT_LIMIT characters of each; text past the limit is not kept. An error
+// carries the line of the member's code it points at and the calls in that
+// code that led to it; the driver's own frames are left out, so the line
+// numbers are the editor's.
+
+/** Most characters kept of each output stream of a case. */
+export const OUTPUT_LIMIT = 20_000;
+/** Most calls reported for one error: the ones closest to it. */
+export const TRACE_LIMIT = 10;
 
 export const DRIVER = `
 import ast
@@ -17,20 +28,54 @@ import json
 import traceback
 
 __ICS_SOURCE = "solution.py"
-__ICS_STDOUT_LIMIT = 64_000
+__ICS_OUTPUT_LIMIT = ${OUTPUT_LIMIT}
+__ICS_TRACE_LIMIT = ${TRACE_LIMIT}
+
+
+class IcsCapture(io.TextIOBase):
+    # A text stream that keeps the first characters written to it, up to a limit.
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+        self.parts = []
+        self.size = 0
+        self.truncated = False
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+        room = self.limit - self.size
+        if len(text) > room:
+            self.truncated = True
+        if room > 0 and text:
+            kept = text[:room]
+            self.parts.append(kept)
+            self.size += len(kept)
+        return len(text)
+
+    def text(self):
+        return "".join(self.parts)
 
 
 def __ics_format_error(exc):
+    # (message, line, calls): the line and the calls are the ones in the
+    # member's code, so the driver never shows up in them.
     line = None
+    trace = []
     if isinstance(exc, SyntaxError) and exc.filename == __ICS_SOURCE:
         line = exc.lineno
         text = f"{type(exc).__name__}: {exc.msg}"
     else:
         for frame in traceback.extract_tb(exc.__traceback__):
-            if frame.filename == __ICS_SOURCE:
-                line = frame.lineno
+            if frame.filename == __ICS_SOURCE and frame.lineno:
+                trace.append({"line": frame.lineno, "name": frame.name})
+        if trace:
+            line = trace[-1]["line"]
         text = "".join(traceback.format_exception_only(exc)).strip()
-    return f"{text} (line {line})" if line else text
+    return (f"{text} (line {line})" if line else text), line, trace[-__ICS_TRACE_LIMIT:]
 
 
 def __ics_check_keys(value):
@@ -87,10 +132,10 @@ def __ics_constructs(node):
 
 
 def __ics_find_forbidden(code, rules):
-    # Message of the first forbidden construct in the code, by position, or
-    # None. Raises SyntaxError when the code does not parse.
+    # (message, line) of the first forbidden construct in the code, by
+    # position, or (None, None). Raises SyntaxError when the code does not parse.
     if not rules:
-        return None
+        return None, None
     messages = {}
     for rule in rules:
         for name in rule["names"]:
@@ -101,21 +146,24 @@ def __ics_find_forbidden(code, rules):
             if construct in messages:
                 found.append((node.lineno, node.col_offset, messages[construct]))
     if not found:
-        return None
+        return None, None
     line, _, message = min(found)
-    return f"{message} (line {line})"
+    return f"{message} (line {line})", line
 
 
 def __ics_run_case(code, function_name, args_json, constraints_json="null"):
-    out = io.StringIO()
+    out = IcsCapture(__ICS_OUTPUT_LIMIT)
+    err = IcsCapture(__ICS_OUTPUT_LIMIT)
     result = None
     error = None
     violation = None
+    line = None
+    trace = []
     constraints = json.loads(constraints_json) or {}
     try:
-        violation = __ics_find_forbidden(code, constraints.get("forbidden"))
+        violation, line = __ics_find_forbidden(code, constraints.get("forbidden"))
         if violation is None:
-            with contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 scope = {"__name__": "__main__"}
                 exec(compile(code, __ICS_SOURCE, "exec"), scope)
                 fn = scope.get(function_name)
@@ -133,14 +181,19 @@ def __ics_run_case(code, function_name, args_json, constraints_json="null"):
                 else:
                     result = __ics_serialize(value)
     except BaseException as exc:
-        error = __ics_format_error(exc)
+        error, line, trace = __ics_format_error(exc)
     return json.dumps(
         {
             "ok": error is None and violation is None,
             "result": result,
             "error": error,
             "violation": violation,
-            "stdout": out.getvalue()[:__ICS_STDOUT_LIMIT],
+            "stdout": out.text(),
+            "stderr": err.text(),
+            "stdoutTruncated": out.truncated,
+            "stderrTruncated": err.truncated,
+            "line": line,
+            "trace": trace,
         }
     )
 `;
@@ -157,6 +210,11 @@ export function installDriver(pyodide) {
       error: payload.error,
       violation: payload.violation,
       stdout: payload.stdout,
+      stderr: payload.stderr,
+      stdoutTruncated: payload.stdoutTruncated,
+      stderrTruncated: payload.stderrTruncated,
+      line: payload.line,
+      trace: payload.trace,
     };
   };
 }
