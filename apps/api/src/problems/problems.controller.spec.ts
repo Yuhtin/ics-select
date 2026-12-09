@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, RequestMethod } from '@nestjs/common';
 import { SUBMISSION_CODE_MAX_LENGTH } from '@ics-select/shared';
 import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard';
 import { ProblemsController, SUBMIT_RATE_LIMIT } from './problems.controller';
@@ -23,7 +23,8 @@ const constraint = {
 describe('ProblemsController', () => {
   const service = { getBySlug: jest.fn() };
   const submissions = { getBattery: jest.fn(), create: jest.fn(), list: jest.fn(), get: jest.fn() };
-  const ctrl = new ProblemsController(service as any, submissions as any);
+  const progress = { open: jest.fn(), openSolution: jest.fn() };
+  const ctrl = new ProblemsController(service as any, submissions as any, progress as any);
   beforeEach(() => jest.clearAllMocks());
 
   it('returns the problem for the slug', async () => {
@@ -105,7 +106,11 @@ describe('ProblemsController', () => {
     expect(() => ctrl.submit(member, slug, accepted)).toThrow(NotFoundException);
     expect(() => ctrl.listSubmissions(member, slug)).toThrow(NotFoundException);
     expect(() => ctrl.getSubmission(member, slug, S1)).toThrow(NotFoundException);
-    for (const fn of [service.getBySlug, ...Object.values(submissions)]) expect(fn).not.toHaveBeenCalled();
+    expect(() => ctrl.open(member, slug)).toThrow(NotFoundException);
+    expect(() => ctrl.solution(member, slug)).toThrow(NotFoundException);
+    for (const fn of [service.getBySlug, ...Object.values(submissions), ...Object.values(progress)]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
   });
 
   it.each(BAD_IDS)('answers 404 for the submission id %j before any query', (id) => {
@@ -134,5 +139,25 @@ describe('ProblemsController', () => {
   it('reads one submission', () => {
     ctrl.getSubmission(member, 'two-sum', S1);
     expect(submissions.get).toHaveBeenCalledWith(member, 'two-sum', S1);
+  });
+
+  it('records the open for the caller and returns their progress', async () => {
+    const state = { firstOpenedAt: '2026-12-09T15:00:00.000Z', solutionViewedAt: null, firstSolvedAt: null };
+    progress.open.mockResolvedValue(state);
+    await expect(ctrl.open(member, 'two-sum')).resolves.toEqual(state);
+    expect(progress.open).toHaveBeenCalledWith(member, 'two-sum');
+  });
+
+  it('serves the solution for the caller, answering 200', async () => {
+    const served = { code: 'def two_sum(): ...', explanation: 'x', progress: {} };
+    progress.openSolution.mockResolvedValue(served);
+    await expect(ctrl.solution(member, 'two-sum')).resolves.toEqual(served);
+    expect(progress.openSolution).toHaveBeenCalledWith(member, 'two-sum');
+    expect(Reflect.getMetadata('__httpCode__', ProblemsController.prototype.solution)).toBe(200);
+  });
+
+  it('records the open and serves the solution through POST', () => {
+    expect(Reflect.getMetadata('method', ProblemsController.prototype.open)).toBe(RequestMethod.POST);
+    expect(Reflect.getMetadata('method', ProblemsController.prototype.solution)).toBe(RequestMethod.POST);
   });
 });

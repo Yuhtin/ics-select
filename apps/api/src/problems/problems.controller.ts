@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { SubmissionInputSchema, type SubmissionInput } from '@ics-select/shared';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard.js';
+import { ProblemProgressService } from './problem-progress.service.js';
 import { ProblemSubmissionsService } from './problem-submissions.service.js';
 import { ProblemsService } from './problems.service.js';
 import { memberId, problemSlug, submissionId } from './route-params.js';
@@ -26,6 +27,7 @@ export class ProblemsController {
   constructor(
     private readonly service: ProblemsService,
     private readonly submissions: ProblemSubmissionsService,
+    private readonly progress: ProblemProgressService,
   ) {}
 
   @Get(':slug')
@@ -59,5 +61,18 @@ export class ProblemsController {
   @Get(':slug/submissions/:id')
   getSubmission(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string, @Param('id') id: string) {
     return this.submissions.get(user, problemSlug(slug), submissionId(id));
+  }
+
+  /** Called once when the member loads the problem: records the first open and returns their progress. */
+  @Post(':slug/progress')
+  open(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string) {
+    return this.progress.open(user, problemSlug(slug));
+  }
+
+  /** The official solution. A POST: for a member who has not solved the problem, serving it records the view. */
+  @Post(':slug/solution')
+  @HttpCode(200)
+  solution(@CurrentUser() user: JwtStrategyPayload, @Param('slug') slug: string) {
+    return this.progress.openSolution(user, problemSlug(slug));
   }
 }
