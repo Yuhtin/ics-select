@@ -14,10 +14,10 @@ function increment(digits: number[]): number[] {
   return [1, ...result];
 }
 
-// Largest allowed input, 1000 digits, in the two shapes that matter: every
+// Largest allowed input, 200 digits, in the two shapes that matter: every
 // digit is a 9, and a long run of 9s after other digits.
-const ALL_NINES = Array.from({ length: 1000 }, () => 9);
-const SEVENS_THEN_NINES = Array.from({ length: 1000 }, (_, i) => (i < 500 ? 7 : 9));
+const ALL_NINES = Array.from({ length: 200 }, () => 9);
+const SEVENS_THEN_NINES = Array.from({ length: 200 }, (_, i) => (i < 100 ? 7 : 9));
 
 export const plusOne: ProblemSeed = {
   slug: 'plus-one',
@@ -29,13 +29,13 @@ A entrada não tem zeros à esquerda; o número zero é representado por \`[0]\`
 
 ## Restrições
 
-- \`1 <= len(digits) <= 1000\`
+- \`1 <= len(digits) <= 200\`
 - \`0 <= digits[i] <= 9\`
 - \`digits[0]\` só é \`0\` quando \`digits\` é \`[0]\`.
 
 ## Para ir além
 
-Em Python dá para juntar os dígitos em um inteiro, somar 1 e separar de novo. Consegue resolver mexendo só na lista, como seria preciso em uma linguagem em que um número de 1000 dígitos não cabe em um inteiro?`,
+Em Python dá para juntar os dígitos em um inteiro, somar 1 e separar de novo. Consegue resolver mexendo só na lista, como seria preciso em uma linguagem em que um número de 200 dígitos não cabe em um inteiro?`,
   functionName: 'plus_one',
   params: [{ name: 'digits', type: 'list[int]' }],
   returnType: 'list[int]',
