@@ -61,4 +61,28 @@ describe('validateProblemSeed', () => {
       'battery case 0: expected.total[0] is an integer outside the safe range',
     );
   });
+
+  it('accepts well-formed constraints', () => {
+    const constraints = {
+      forbidden: [{ kind: 'operator' as const, names: ['Add', 'Sub'], message: 'This problem does not allow + or -.' }],
+      immutableParams: ['a'],
+    };
+    expect(() => validateProblemSeed(seed({ constraints }))).not.toThrow();
+    expect(() => validateProblemSeed(seed({ constraints: {} }))).not.toThrow();
+  });
+
+  it('rejects a forbidden rule with an unknown kind, no names or no message', () => {
+    const rule = { kind: 'operator' as const, names: ['Add'], message: 'No +.' };
+    const withRule = (o: object) => seed({ constraints: { forbidden: [rule, { ...rule, ...o } as typeof rule] } });
+    expect(() => validateProblemSeed(withRule({ kind: 'keyword' }))).toThrow('[sum] forbidden rule 1 has unknown kind "keyword"');
+    expect(() => validateProblemSeed(withRule({ names: [] }))).toThrow('[sum] forbidden rule 1 needs at least one name');
+    expect(() => validateProblemSeed(withRule({ names: ['Add', ' '] }))).toThrow('[sum] forbidden rule 1 needs at least one name');
+    expect(() => validateProblemSeed(withRule({ message: '  ' }))).toThrow('[sum] forbidden rule 1 needs a message');
+  });
+
+  it('rejects an immutable param that the function does not declare', () => {
+    expect(() => validateProblemSeed(seed({ constraints: { immutableParams: ['a', 'nums'] } }))).toThrow(
+      '[sum] immutable param "nums" is not a declared param',
+    );
+  });
 });

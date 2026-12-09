@@ -1,4 +1,10 @@
-import type { ComparisonMode, JsonValue, ProblemParam } from '@ics-select/shared';
+import {
+  FORBIDDEN_CONSTRUCT_KINDS,
+  type ComparisonMode,
+  type JsonValue,
+  type ProblemConstraints,
+  type ProblemParam,
+} from '@ics-select/shared';
 
 export type ProblemCaseSeed = { args: JsonValue[]; expected: JsonValue };
 
@@ -20,6 +26,10 @@ export type ProblemSeed = {
   returnType: string;
   starterCode: string;
   comparison: ComparisonMode;
+  // Rules enforced besides the output: forbidden code constructs (each with
+  // the English message shown to the member) and params the function must
+  // leave unchanged. Omitted when the problem has none.
+  constraints?: ProblemConstraints;
   harness: 'FUNCTION';
   wave: number;
   hints: string[];
@@ -56,6 +66,17 @@ export function findUnsafeInteger(value: unknown, path = ''): string | null {
   return null;
 }
 
+function validateConstraints(p: ProblemSeed, fail: (msg: string) => never): void {
+  for (const [i, rule] of (p.constraints?.forbidden ?? []).entries()) {
+    if (!FORBIDDEN_CONSTRUCT_KINDS.includes(rule.kind)) fail(`forbidden rule ${i} has unknown kind "${rule.kind}"`);
+    if (rule.names.length === 0 || rule.names.some((n) => n.trim() === '')) fail(`forbidden rule ${i} needs at least one name`);
+    if (rule.message.trim() === '') fail(`forbidden rule ${i} needs a message`);
+  }
+  for (const name of p.constraints?.immutableParams ?? []) {
+    if (!p.params.some((param) => param.name === name)) fail(`immutable param "${name}" is not a declared param`);
+  }
+}
+
 /** Throws a descriptive error when a problem file cannot be seeded. */
 export function validateProblemSeed(p: ProblemSeed): void {
   const fail = (msg: string): never => {
@@ -64,6 +85,7 @@ export function validateProblemSeed(p: ProblemSeed): void {
   if (p.examples.length === 0) fail('needs at least one example case');
   if (!p.starterCode.includes(`def ${p.functionName}(`)) fail('starter code does not define the declared function');
   if (!p.solutionCode.includes(`def ${p.functionName}(`)) fail('solution does not define the declared function');
+  validateConstraints(p, fail);
 
   const cases = [
     ...p.examples.map((c, i) => ({ c, label: `example ${i}` })),

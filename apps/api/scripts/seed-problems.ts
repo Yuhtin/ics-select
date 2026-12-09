@@ -41,6 +41,8 @@ async function seedProblem(p: ProblemSeed) {
     returnType: p.returnType,
     starterCode: p.starterCode,
     comparison: p.comparison,
+    // A problem file without constraints clears whatever was stored.
+    constraints: p.constraints ? (p.constraints as unknown as Prisma.InputJsonObject) : Prisma.DbNull,
     harness: p.harness,
     wave: p.wave,
     hints: p.hints,
