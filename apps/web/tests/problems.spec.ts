@@ -7,7 +7,7 @@ const member = {
   whatsappPhone: '+5511999999999', targetTrack: 'BIG_TECH', googleConnected: true,
 };
 
-const STARTER = 'def two_sum(nums: list[int], target: int) -> list[int]:\n    # Write your solution here\n    pass\n';
+const STARTER = 'def two_sum(nums: list[int], target: int) -> list[int]:\n    # Write your solution here\n    pass';
 
 const problem = {
   slug: 'two-sum', title: 'Two Sum', language: 'python',
@@ -16,6 +16,11 @@ const problem = {
   functionName: 'two_sum',
   params: [{ name: 'nums', type: 'list[int]' }, { name: 'target', type: 'int' }],
   returnType: 'list[int]', starterCode: STARTER, comparison: 'EXACT',
+  hints: [
+    'Para cada número `x`, o par dele só pode ser `target - x`.',
+    'Que estrutura responde "já vi este valor?" em `O(1)`?',
+    'Guarde `valor -> índice` em um dicionário.',
+  ],
   difficulty: 'EASY', sourceUrl: 'https://leetcode.com/problems/two-sum/',
   examples: [
     { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
@@ -1055,5 +1060,184 @@ test.describe('Solution', () => {
     await expect(alert).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(solutionRequests(requests)).toHaveLength(2);
+  });
+});
+
+test.describe('Editor comfort', () => {
+  const DRAFT = 'def two_sum(nums, target):\n    return "my draft"';
+  const draftStatus = (page: Page) => page.getByTestId('draft-status');
+  const resetButton = (page: Page) => page.getByRole('button', { name: 'Reset', exact: true });
+  const draftEntries = (page: Page) =>
+    page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('ics:problem-draft:')));
+  /** Signs the page in as another member from its next load on. */
+  const signInAs = (page: Page, id: string) =>
+    page.route(`${API_BASE}/me`, (route) => route.fulfill({ json: { ...member, id } }));
+
+  test('the code survives a reload right after typing, and closing the tab', async ({ page, context }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(draftStatus(page)).toHaveCount(0);
+
+    await editor(page).fill(DRAFT);
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(editor(page)).not.toContainText('# Write your solution here');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+
+    // The restored draft is what Run executes.
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(results(page)).toHaveCount(3);
+    const sent = await page.evaluate(() => (window as unknown as { __runRequests: { code: string }[] }).__runRequests);
+    expect(sent[0].code).toBe(DRAFT);
+
+    await page.close();
+    const later = await context.newPage();
+    await mockProblemPage(later);
+    await later.goto('/me/problems/two-sum');
+    await expect(editor(later)).toContainText('"my draft"');
+  });
+
+  test('the draft is saved a moment after typing stops, one entry per problem', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await editor(page).fill(DRAFT);
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+    await editor(page).fill(`${DRAFT}  # more`);
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('ics:problem-draft:v1:me-1:two-sum:python')))
+      .toContain('# more');
+    expect(await draftEntries(page)).toEqual(['ics:problem-draft:v1:me-1:two-sum:python']);
+
+    // Another problem keeps its own code.
+    await page.goto('/me/problems/two-sum-constrained');
+    await expect(editor(page)).toContainText('# Write your solution here');
+  });
+
+  test('Reset restores the starter code after confirming, and it stays after a reload', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(resetButton(page)).toBeDisabled();
+
+    await editor(page).fill(DRAFT);
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+    await resetButton(page).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Reset to the starter code?');
+    await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(editor(page)).toContainText('"my draft"');
+
+    await resetButton(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Reset code' }).click();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(editor(page)).not.toContainText('"my draft"');
+    await expect(draftStatus(page)).toHaveCount(0);
+    await expect(resetButton(page)).toBeDisabled();
+    expect(await draftEntries(page)).toEqual([]);
+
+    await page.reload();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(editor(page)).not.toContainText('"my draft"');
+  });
+
+  test('another member on the same browser does not see the draft', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await editor(page).fill(DRAFT);
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+
+    await signInAs(page, 'me-2');
+    await page.reload();
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await expect(editor(page)).not.toContainText('"my draft"');
+    await expect(draftStatus(page)).toHaveCount(0);
+    await editor(page).fill('def two_sum(nums, target):\n    return "theirs"');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+
+    // Each member finds their own code again.
+    await signInAs(page, 'me-1');
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+    await expect(editor(page)).not.toContainText('"theirs"');
+  });
+
+  test('a reopened submission becomes the draft', async ({ page }) => {
+    await mockProblemPage(page, { submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await historyRows(page).first().click();
+    await expect(editor(page)).toContainText('# correct');
+    await expect(draftStatus(page)).toHaveText('Draft saved');
+
+    await page.reload();
+    await expect(editor(page)).toContainText('# correct');
+    await expect(editor(page)).not.toContainText('# Write your solution here');
+  });
+
+  test('the editor keeps working when the browser refuses to store the draft', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      };
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto('/me/problems/two-sum');
+    await runCode(page, CORRECT);
+    await expect(results(page)).toHaveCount(3);
+    await expect(draftStatus(page)).toHaveText('Draft not saved');
+    expect(errors).toEqual([]);
+  });
+
+  test('something else stored under the draft key is ignored', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('planted')) {
+        sessionStorage.setItem('planted', '1');
+        localStorage.setItem('ics:problem-draft:v1:me-1:two-sum:python', '{"code": 42');
+      }
+    });
+    await page.goto('/me/problems/two-sum');
+    await expect(editor(page)).toContainText('# Write your solution here');
+    await editor(page).fill(DRAFT);
+    await page.reload();
+    await expect(editor(page)).toContainText('"my draft"');
+  });
+
+  test('hints are revealed in order, one per click', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    const hints = page.getByTestId('problem-hint');
+    const progress = page.getByTestId('hints-progress');
+    await expect(hints).toHaveCount(0);
+    await expect(progress).toHaveText('0 of 3 shown');
+    await expect(page.getByText('o par dele só pode ser')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Show a hint' }).click();
+    await expect(hints).toHaveCount(1);
+    await expect(hints.nth(0)).toContainText('Hint 1');
+    await expect(hints.nth(0)).toContainText('o par dele só pode ser target - x.');
+    await expect(progress).toHaveText('1 of 3 shown');
+
+    await page.getByRole('button', { name: 'Show next hint' }).click();
+    await expect(hints).toHaveCount(2);
+    await expect(hints.nth(1)).toContainText('Que estrutura responde');
+    await expect(page.getByText('em um dicionário')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Show next hint' }).click();
+    await expect(hints).toHaveCount(3);
+    await expect(hints.nth(2)).toContainText('Guarde valor -> índice em um dicionário.');
+    await expect(progress).toHaveText('3 of 3 shown');
+    await expect(page.getByRole('button', { name: /hint/i })).toHaveCount(0);
+  });
+
+  test('a problem without hints shows no hints section', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.route(`${API_BASE}/problems/two-sum`, (route) => route.fulfill({ json: { ...problem, hints: [] } }));
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('problem-example')).toHaveCount(3);
+    await expect(page.getByRole('region', { name: 'Hints' })).toHaveCount(0);
   });
 });
