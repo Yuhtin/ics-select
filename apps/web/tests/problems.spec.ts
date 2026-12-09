@@ -31,6 +31,20 @@ const WRONG = 'def two_sum(nums, target):\n    return [0, 1]';
 const LOOP = 'def two_sum(nums, target):\n    while True:\n        pass';
 const RAISES = 'def two_sum(nums, target):\n    raise ValueError("boom")';
 
+// A problem that declares constraints: a forbidden operator and a protected argument.
+const NO_DIVISION = 'This problem does not allow the / and // operators.';
+const NO_MUTATION = "This problem does not allow modifying the argument 'nums'.";
+const constrained = {
+  ...problem,
+  slug: 'two-sum-constrained',
+  constraints: {
+    forbidden: [{ kind: 'operator', names: ['Div', 'FloorDiv'], message: NO_DIVISION }],
+    immutableParams: ['nums'],
+  },
+};
+const DIVIDES = 'def two_sum(nums, target):\n    half = target // 2\n    return solve(nums, target)  # correct';
+const SORTS_INPUT = 'def two_sum(nums, target):\n    nums.sort()\n    return solve(nums, target)  # correct';
+
 async function mockProblemPage(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('ics_access_token', 'problems-token');
@@ -40,7 +54,15 @@ async function mockProblemPage(page: Page) {
     const w = window as unknown as { __icsCodeRunner: unknown; __runRequests: unknown[]; __executedCases: number };
     w.__runRequests = [];
     w.__executedCases = 0;
-    const execute = (code: string, args: unknown[]): Execution => {
+    const execute = (code: string, args: unknown[], constraints?: { forbidden?: { message: string }[] }): Execution => {
+      // Stands in for the driver's checks: a rule broken in the code fails
+      // the case before it runs; a changed argument fails it after.
+      if (constraints?.forbidden?.length && code.includes('//')) {
+        return { ...ok(null), violation: `${constraints.forbidden[0].message} (line 2)` } as Execution;
+      }
+      if (constraints && code.includes('nums.sort()') && JSON.stringify(args) !== '[[2,7,11,15],9]') {
+        return { ...ok(null), violation: "This problem does not allow modifying the argument 'nums'." } as Execution;
+      }
       if (code.includes('while True')) return { ...ok(null), timedOut: true, elapsedMs: 10_000 };
       if (code.includes('raise')) return { ...ok(null), error: 'ValueError: boom (line 2)' };
       if (code.includes('# correct')) return ok(answers[JSON.stringify(args)]);
@@ -51,6 +73,7 @@ async function mockProblemPage(page: Page) {
     w.__icsCodeRunner = {
       async run(request: {
         code: string;
+        problem: { constraints?: { forbidden?: { message: string }[] } };
         cases: { args: unknown[] }[];
         stopWhen?: (execution: Execution, index: number) => boolean;
       }): Promise<Execution[]> {
@@ -58,8 +81,9 @@ async function mockProblemPage(page: Page) {
         w.__runRequests.push(plain);
         const executions: Execution[] = [];
         for (const [index, c] of request.cases.entries()) {
-          const execution = execute(request.code, c.args);
-          w.__executedCases += 1;
+          const execution = execute(request.code, c.args, request.problem.constraints);
+          // A case refused for a forbidden construct was never executed.
+          if (!(execution as { violation?: string }).violation?.includes('(line')) w.__executedCases += 1;
           executions.push(execution);
           if (execution.timedOut || execution.error !== null || stopWhen?.(execution, index)) break;
         }
@@ -74,6 +98,7 @@ async function mockProblemPage(page: Page) {
     requests.push(req);
     if (path === '/me') return route.fulfill({ json: member });
     if (path === '/problems/two-sum') return route.fulfill({ json: problem });
+    if (path === '/problems/two-sum-constrained') return route.fulfill({ json: constrained });
     if (path === '/problems/broken') {
       return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'boom' } } });
     }
@@ -178,6 +203,49 @@ test('an exception ends as Runtime Error with the interpreter message', async ({
   await expect(verdict(page)).toHaveText('Runtime Error');
   await expect(page.getByTestId('case-error')).toHaveText('ValueError: boom (line 2)');
   await expect(results(page).nth(1)).toHaveAttribute('data-status', 'NOT_RUN');
+});
+
+test('code with a forbidden construct ends as Constraint Violated with the rule message, without running', async ({ page }) => {
+  await mockProblemPage(page);
+  await page.goto('/me/problems/two-sum-constrained');
+  await runCode(page, DIVIDES);
+
+  await expect(verdict(page)).toHaveText('Constraint Violated');
+  await expect(page.getByText('0/3 cases passed')).toBeVisible();
+  await expect(results(page).nth(0)).toHaveAttribute('data-status', 'CONSTRAINT_VIOLATED');
+  await expect(page.getByTestId('case-violation')).toHaveText(`${NO_DIVISION} (line 2)`);
+  await expect(results(page).nth(1)).toHaveAttribute('data-status', 'NOT_RUN');
+  await expect(results(page).nth(2)).toHaveAttribute('data-status', 'NOT_RUN');
+  expect(await page.evaluate(() => (window as unknown as { __executedCases: number }).__executedCases)).toBe(0);
+
+  // The runner received the problem's constraints along with the signature.
+  const sent = await page.evaluate(
+    () => (window as unknown as { __runRequests: { problem: unknown }[] }).__runRequests[0].problem,
+  );
+  expect(sent).toEqual({ functionName: 'two_sum', params: problem.params, constraints: constrained.constraints });
+
+  // The same code is fine where the problem declares no rule.
+  await page.goto('/me/problems/two-sum');
+  await runCode(page, DIVIDES);
+  await expect(verdict(page)).toHaveText('Accepted');
+});
+
+test('a function that modifies a protected argument ends as Constraint Violated on that case', async ({ page }) => {
+  await mockProblemPage(page);
+  await page.goto('/me/problems/two-sum-constrained');
+  await runCode(page, SORTS_INPUT);
+
+  await expect(verdict(page)).toHaveText('Constraint Violated');
+  await expect(page.getByText('1/3 cases passed')).toBeVisible();
+  await expect(results(page).nth(0)).toHaveAttribute('data-status', 'PASSED');
+  const failing = results(page).nth(1);
+  await expect(failing).toHaveAttribute('data-status', 'CONSTRAINT_VIOLATED');
+  await expect(failing.getByTestId('case-violation')).toHaveText(NO_MUTATION);
+  await expect(failing).toContainText('nums = [3, 2, 4], target = 6');
+  await expect(results(page).nth(2)).toHaveAttribute('data-status', 'NOT_RUN');
+
+  await runCode(page, CORRECT);
+  await expect(verdict(page)).toHaveText('Accepted');
 });
 
 test('an unknown slug shows not found', async ({ page }) => {
