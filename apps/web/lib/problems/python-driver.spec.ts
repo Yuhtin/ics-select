@@ -5,8 +5,12 @@ import { loadPyodide } from 'pyodide';
 // The driver ships as a static module next to the worker that imports it.
 import { installDriver } from '../../public/workers/python-driver.mjs';
 
-type Outcome = { ok: boolean; actual: unknown; error: string | null; stdout: string };
-let run: (code: string, functionName: string, args: unknown[]) => Outcome;
+type Outcome = { ok: boolean; actual: unknown; error: string | null; violation: string | null; stdout: string };
+type DriverConstraints = {
+  forbidden?: { kind: string; names: string[]; message: string }[];
+  immutableArgs?: { index: number; name: string }[];
+};
+let run: (code: string, functionName: string, args: unknown[], constraints?: DriverConstraints | null) => Outcome;
 
 // Runs the real driver in CPython (Pyodide under node), without a browser.
 beforeAll(async () => {
@@ -17,7 +21,7 @@ beforeAll(async () => {
 describe('python driver', () => {
   it('calls the declared function with the JSON args and returns its value', () => {
     const code = 'def two_sum(nums, target):\n    return [i for i, n in enumerate(nums) if target - n in nums]\n';
-    expect(run(code, 'two_sum', [[2, 7, 11, 15], 9])).toEqual({ ok: true, actual: [0, 1], error: null, stdout: '' });
+    expect(run(code, 'two_sum', [[2, 7, 11, 15], 9])).toEqual({ ok: true, actual: [0, 1], error: null, violation: null, stdout: '' });
   });
 
   it('maps Python values to JSON: None, bool, str, nested lists, tuples, string-keyed dicts', () => {
@@ -89,5 +93,140 @@ describe('python driver', () => {
     expect(run('def f():\n    return f()\n', 'f', []).error).toMatch(/^RecursionError/);
     expect(run('import sys\ndef f():\n    sys.exit(3)\n', 'f', []).error).toMatch(/^SystemExit/);
     expect(run('def f():\n    return 1\n', 'f', []).actual).toBe(1);
+  });
+});
+
+describe('python driver: forbidden constructs', () => {
+  const NO_DIVISION = 'This problem does not allow the division operator.';
+  const NO_DETOUR = 'This problem does not allow dividing through helper functions.';
+  const rules: DriverConstraints = {
+    forbidden: [
+      { kind: 'operator', names: ['Div', 'FloorDiv'], message: NO_DIVISION },
+      { kind: 'call', names: ['eval', 'exec', '__import__', 'truediv', 'floordiv', 'divmod'], message: NO_DETOUR },
+      { kind: 'import', names: ['operator'], message: NO_DETOUR },
+      { kind: 'attribute', names: ['__truediv__', '__floordiv__'], message: NO_DETOUR },
+    ],
+  };
+  // Prints before anything else, so an empty stdout means the code never ran.
+  const violating = (body: string) => `print("ran")\ndef f(a, b):\n${body}\n`;
+  const violation = (body: string) => {
+    const out = run(violating(body), 'f', [6, 3], rules);
+    expect(out).toMatchObject({ ok: false, actual: null, error: null, stdout: '' });
+    return out.violation;
+  };
+
+  it('reports a forbidden binary operator with the rule message and the line, without running the code', () => {
+    expect(violation('    return a / b')).toBe(`${NO_DIVISION} (line 3)`);
+    expect(violation('    return a // b')).toBe(`${NO_DIVISION} (line 3)`);
+  });
+
+  it('reports a forbidden augmented assignment', () => {
+    expect(violation('    a /= b\n    return a')).toBe(`${NO_DIVISION} (line 3)`);
+    expect(violation('    a //= b\n    return a')).toBe(`${NO_DIVISION} (line 3)`);
+  });
+
+  it('reports a forbidden unary operator when the rule names it', () => {
+    const noMinus: DriverConstraints = { forbidden: [{ kind: 'operator', names: ['Sub', 'USub'], message: 'No minus.' }] };
+    expect(run('def f(a):\n    return -a\n', 'f', [1], noMinus).violation).toBe('No minus. (line 2)');
+    expect(run('def f(a):\n    return +a\n', 'f', [1], noMinus)).toMatchObject({ ok: true, actual: 1, violation: null });
+  });
+
+  it('reports a forbidden call, by plain name or as a method of a module', () => {
+    expect(violation('    return eval("a * b")')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    return divmod(a, b)[0]')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    return __import__("math").prod([a, b])')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    return op.truediv(a, b)')).toBe(`${NO_DETOUR} (line 3)`);
+  });
+
+  it('reports a forbidden import in every import form', () => {
+    for (const statement of ['import operator', 'import operator as op', 'from operator import mul', 'import os, operator']) {
+      expect(run(`${statement}\ndef f(a, b):\n    return a\n`, 'f', [6, 3], rules).violation).toBe(`${NO_DETOUR} (line 1)`);
+    }
+    const noOs: DriverConstraints = { forbidden: [{ kind: 'import', names: ['os'], message: 'No os.' }] };
+    expect(run('import os.path\ndef f():\n    return 1\n', 'f', [], noOs).violation).toBe('No os. (line 1)');
+    expect(run('from os.path import join\ndef f():\n    return 1\n', 'f', [], noOs).violation).toBe('No os. (line 1)');
+  });
+
+  it('reports a forbidden dunder, accessed as an attribute or named in a string', () => {
+    expect(violation('    return a.__truediv__(b)')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    return int.__floordiv__(a, b)')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    return getattr(a, "__truediv__")(b)')).toBe(`${NO_DETOUR} (line 3)`);
+  });
+
+  it('reports the first violation by position when several rules are broken', () => {
+    expect(violation('    x = a.__truediv__(b)\n    return a / b')).toBe(`${NO_DETOUR} (line 3)`);
+    expect(violation('    x = a / b\n    return a.__truediv__(b)')).toBe(`${NO_DIVISION} (line 3)`);
+  });
+
+  it('finds a forbidden construct anywhere in the code, not only in the declared function', () => {
+    const code = 'def helper(a, b):\n    return a / b\n\ndef f(a, b):\n    return helper(a, b)\n';
+    expect(run(code, 'f', [6, 3], rules).violation).toBe(`${NO_DIVISION} (line 2)`);
+  });
+
+  it('a solution that respects the rules runs and returns its value', () => {
+    const code = 'import math\ndef f(a, b):\n    total = sum([a, b])\n    print("ran")\n    return total * b - a % b\n';
+    expect(run(code, 'f', [6, 4], rules)).toEqual({ ok: true, actual: 38, error: null, violation: null, stdout: 'ran\n' });
+  });
+
+  it('a variable named like a forbidden call is not a call', () => {
+    const noSum: DriverConstraints = { forbidden: [{ kind: 'call', names: ['sum'], message: 'No sum.' }] };
+    const code = 'def f(xs):\n    sum = 0\n    for x in xs:\n        sum += x\n    return sum\n';
+    expect(run(code, 'f', [[1, 2, 3]], noSum)).toMatchObject({ ok: true, actual: 6, violation: null });
+    expect(run('def f(xs):\n    return sum(xs)\n', 'f', [[1, 2, 3]], noSum).violation).toBe('No sum. (line 2)');
+  });
+
+  it('a syntax error is still reported as an error, with or without rules', () => {
+    const broken = 'def f(a, b)\n    return a / b\n';
+    const expected = { ok: false, actual: null, error: "SyntaxError: expected ':' (line 1)", violation: null, stdout: '' };
+    expect(run(broken, 'f', [6, 3], rules)).toEqual(expected);
+    expect(run(broken, 'f', [6, 3])).toEqual(expected);
+  });
+
+  it('a problem without rules accepts any construct', () => {
+    const code = 'def f(a, b):\n    return a // b\n';
+    expect(run(code, 'f', [6, 3])).toMatchObject({ ok: true, actual: 2, violation: null });
+    expect(run(code, 'f', [6, 3], null)).toMatchObject({ ok: true, actual: 2 });
+    expect(run(code, 'f', [6, 3], { forbidden: [] })).toMatchObject({ ok: true, actual: 2 });
+  });
+});
+
+describe('python driver: arguments that must not be modified', () => {
+  const protectNums: DriverConstraints = { immutableArgs: [{ index: 0, name: 'nums' }] };
+  const MESSAGE = "This problem does not allow modifying the argument 'nums'.";
+
+  it('reports a function that changes a protected argument in place, even with the right return value', () => {
+    const out = run('def f(nums, k):\n    print("ran")\n    nums.sort()\n    return nums[k]\n', 'f', [[3, 1, 2], 0], protectNums);
+    expect(out).toEqual({ ok: false, actual: null, error: null, violation: MESSAGE, stdout: 'ran\n' });
+  });
+
+  it('detects a change inside a nested value', () => {
+    const out = run('def f(nums, k):\n    nums[1][0] = k\n    return 0\n', 'f', [[[1], [2]], 9], protectNums);
+    expect(out.violation).toBe(MESSAGE);
+  });
+
+  it('a function that works on a copy passes', () => {
+    const out = run('def f(nums, k):\n    ordered = sorted(nums)\n    return ordered[k]\n', 'f', [[3, 1, 2], 0], protectNums);
+    expect(out).toEqual({ ok: true, actual: 1, error: null, violation: null, stdout: '' });
+  });
+
+  it('changing an argument that is not protected is allowed', () => {
+    const out = run('def f(nums, extra):\n    extra.append(1)\n    return len(extra)\n', 'f', [[1], []], protectNums);
+    expect(out).toMatchObject({ ok: true, actual: 1, violation: null });
+  });
+
+  it('restoring the original content before returning is not a modification', () => {
+    const out = run('def f(nums, k):\n    nums.append(k)\n    nums.pop()\n    return len(nums)\n', 'f', [[1, 2], 5], protectNums);
+    expect(out).toMatchObject({ ok: true, actual: 2, violation: null });
+  });
+
+  it('an exception is reported as an error even if the argument was already changed', () => {
+    const out = run('def f(nums, k):\n    nums.clear()\n    raise ValueError("boom")\n', 'f', [[1], 0], protectNums);
+    expect(out).toMatchObject({ ok: false, error: 'ValueError: boom (line 3)', violation: null });
+  });
+
+  it('a forbidden construct is reported before the function is called', () => {
+    const both: DriverConstraints = { ...protectNums, forbidden: [{ kind: 'call', names: ['sorted'], message: 'No sorted.' }] };
+    const out = run('def f(nums, k):\n    nums.clear()\n    return sorted(nums)\n', 'f', [[1], 0], both);
+    expect(out.violation).toBe('No sorted. (line 3)');
   });
 });

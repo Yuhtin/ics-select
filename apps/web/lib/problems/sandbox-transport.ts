@@ -1,7 +1,20 @@
-import type { JsonValue } from '@ics-select/shared';
+import type { ForbiddenConstructRule, JsonValue } from '@ics-select/shared';
+
+/** A problem's constraints as the Python driver reads them: protected arguments by position. */
+export type DriverConstraints = {
+  forbidden: ForbiddenConstructRule[];
+  immutableArgs: { index: number; name: string }[];
+};
 
 /** Page -> sandbox. */
-export type RunMessage = { type: 'run'; id: number; code: string; functionName: string; args: JsonValue[] };
+export type RunMessage = {
+  type: 'run';
+  id: number;
+  code: string;
+  functionName: string;
+  args: JsonValue[];
+  constraints: DriverConstraints | null;
+};
 
 /** Sandbox -> page. */
 export type SandboxMessage =
@@ -14,6 +27,8 @@ export type SandboxMessage =
       ok: boolean;
       actual: JsonValue;
       error: string | null;
+      /** Message of the problem constraint the case broke. */
+      violation?: string | null;
       stdout: string;
       elapsedMs: number;
       fatal: boolean;
@@ -44,6 +59,7 @@ export function isSandboxMessage(value: unknown): value is SandboxMessage {
         Number.isInteger(m.id) &&
         typeof m.ok === 'boolean' &&
         (m.error === null || typeof m.error === 'string') &&
+        (m.violation === undefined || m.violation === null || typeof m.violation === 'string') &&
         typeof m.stdout === 'string' &&
         typeof m.elapsedMs === 'number' &&
         typeof m.fatal === 'boolean'
