@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException, RequestMethod } from '@nestjs/common';
 import { SUBMISSION_CODE_MAX_LENGTH } from '@ics-select/shared';
 import { UserThrottlerGuard } from '../common/throttle/user-throttler.guard';
-import { ProblemsController, SUBMIT_RATE_LIMIT } from './problems.controller';
+import { PROGRESS_RATE_LIMIT, ProblemsController, SOLUTION_RATE_LIMIT, SUBMIT_RATE_LIMIT } from './problems.controller';
 
 const member = { sub: 'm1', role: 'MEMBER' } as any;
 const M2 = 'cm2aaaaaaaaaaaaaaaaaaaaaa';
@@ -154,6 +154,17 @@ describe('ProblemsController', () => {
     await expect(ctrl.solution(member, 'two-sum')).resolves.toEqual(served);
     expect(progress.openSolution).toHaveBeenCalledWith(member, 'two-sum');
     expect(Reflect.getMetadata('__httpCode__', ProblemsController.prototype.solution)).toBe(200);
+  });
+
+  it.each([
+    ['open', PROGRESS_RATE_LIMIT],
+    ['solution', SOLUTION_RATE_LIMIT],
+  ] as const)('limits %s per member to 60 a minute with the user throttler', (method, limit) => {
+    const handler = ProblemsController.prototype[method];
+    expect(Reflect.getMetadata('__guards__', handler)).toEqual([UserThrottlerGuard]);
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(60);
+    expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60_000);
+    expect(limit).toEqual({ limit: 60, ttl: 60_000 });
   });
 
   it('records the open and serves the solution through POST', () => {
