@@ -22,6 +22,7 @@ import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { RATE_LIMITED_CODE } from '../common/throttle/user-throttler.guard.js';
 import { batteryHash } from './battery-hash.js';
+import { isMissingUser, recordFirstSolved } from './problem-progress.service.js';
 
 export interface ProblemBatteryDto {
   /** Fingerprint of these cases; a Submit sends it back with its result. */
@@ -91,17 +92,11 @@ const toSummary = (r: SummaryRow): SubmissionSummary => ({
   createdAt: r.createdAt.toISOString(),
 });
 
-/** True for the database error raised when the row's user no longer exists. */
-function isMissingUser(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const { code, meta } = err as { code?: unknown; meta?: { field_name?: unknown } };
-  return code === 'P2003' && typeof meta?.field_name === 'string' && meta.field_name.includes('userId');
-}
-
 /**
  * Submissions are a record of practice. The reported result is checked for
  * shape and for agreement with the problem's battery, then stored as reported
- * with `verified = false`. Nothing here feeds progress or ranking.
+ * with `verified = false`. The first accepted one sets the member's first-solved
+ * time for the problem; nothing here feeds ranking.
  */
 @Injectable()
 export class ProblemSubmissionsService {
@@ -154,23 +149,28 @@ export class ProblemSubmissionsService {
 
     let row: DetailRow;
     try {
-      row = await this.prisma.problemSubmission.create({
-        data: {
-          userId: user.sub,
-          problemId: problem.id,
-          language: input.language,
-          code: input.code,
-          verdict: input.verdict,
-          passedCases: input.passed,
-          totalCases: input.total,
-          // Only the position and what the code produced; the case itself stays in the battery.
-          failedCase: input.failedCase ?? undefined,
-          batteryHash: hash,
-          elapsedMs: input.elapsedMs,
-          evaluatedBy: 'BROWSER',
-          verified: false,
-        },
-        select: DETAIL_SELECT,
+      // The submission and the first-solved time it may set are stored together.
+      row = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.problemSubmission.create({
+          data: {
+            userId: user.sub,
+            problemId: problem.id,
+            language: input.language,
+            code: input.code,
+            verdict: input.verdict,
+            passedCases: input.passed,
+            totalCases: input.total,
+            // Only the position and what the code produced; the case itself stays in the battery.
+            failedCase: input.failedCase ?? undefined,
+            batteryHash: hash,
+            elapsedMs: input.elapsedMs,
+            evaluatedBy: 'BROWSER',
+            verified: false,
+          },
+          select: DETAIL_SELECT,
+        });
+        if (created.verdict === 'ACCEPTED') await recordFirstSolved(tx, user.sub, problem.id, created.createdAt);
+        return created;
       });
     } catch (err) {
       if (isMissingUser(err)) throw new UnauthorizedException('account not found');

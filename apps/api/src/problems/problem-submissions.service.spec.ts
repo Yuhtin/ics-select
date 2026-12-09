@@ -54,6 +54,12 @@ describe('ProblemSubmissionsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(row()),
       },
+      problemProgress: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      // The callback gets the same fake, so its writes are observed like any other.
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
     const mod = await Test.createTestingModule({
       providers: [ProblemSubmissionsService, { provide: PrismaService, useValue: prisma }],
@@ -211,6 +217,31 @@ describe('ProblemSubmissionsService', () => {
         }),
       );
       await expect(svc.create(member, 'two-sum', accepted)).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('sets the first-solved time from the first accepted submission, inside the transaction that stores it', async () => {
+      await svc.create(member, 'two-sum', accepted);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.problemProgress.createMany).toHaveBeenCalledWith({
+        data: [{ userId: 'm1', problemId: 'p1' }], skipDuplicates: true,
+      });
+      // Only a row with no first-solved time is written, so later accepted submissions change nothing.
+      expect(prisma.problemProgress.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'm1', problemId: 'p1', firstSolvedAt: null }, data: { firstSolvedAt: NOW },
+      });
+    });
+
+    it('leaves the progress untouched for a submission that is not accepted', async () => {
+      await svc.create(member, 'two-sum', wrong);
+      expect(prisma.problemSubmission.create).toHaveBeenCalledTimes(1);
+      expect(prisma.problemProgress.createMany).not.toHaveBeenCalled();
+      expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('fails the submission when the first-solved time cannot be stored', async () => {
+      const down = new Error('connection lost');
+      prisma.problemProgress.updateMany.mockRejectedValue(down);
+      await expect(svc.create(member, 'two-sum', accepted)).rejects.toBe(down);
     });
 
     it('lets other database errors through', async () => {
