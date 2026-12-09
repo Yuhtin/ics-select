@@ -3,7 +3,7 @@ import {
   ATTENTION_READINGS,
   READING_ALREADY_KNEW_FIRST_TRY_PCT,
   READING_LITTLE_STUDY_MINUTES,
-  READING_MIN_ATTEMPTED_WITHOUT_STUDY,
+  READING_MIN_ATTEMPTED,
   READING_STUDIED_MINUTES,
   TOPIC_READINGS,
   readTopic,
@@ -39,29 +39,56 @@ describe('readTopic', () => {
     expect(readTopic(topic({}))).toBeNull();
   });
 
-  it('gives no reading without study while fewer than the minimum of problems is attempted', () => {
-    const one = READING_MIN_ATTEMPTED_WITHOUT_STUDY - 1;
-    expect(readTopic(topic({ attempted: one, solved: one, firstTryPct: 100 }))).toBeNull();
-    expect(readTopic(topic({ attempted: one }))).toBeNull();
-    // From the minimum up, the same member is read.
-    const min = READING_MIN_ATTEMPTED_WITHOUT_STUDY;
+  it('asks for the minimum of attempted problems before reading a result, whatever the study', () => {
+    const one = READING_MIN_ATTEMPTED - 1;
+    for (const selfStudyMinutes of [0, 30, 180, 600]) {
+      expect(readTopic(topic({ selfStudyMinutes, attempted: one, solved: one, firstTryPct: 100 }))).toBeNull();
+      expect(readTopic(topic({ selfStudyMinutes, attempted: one }))).toBeNull();
+    }
+    // From the minimum up, the same members are read.
+    const min = READING_MIN_ATTEMPTED;
     expect(readTopic(topic({ attempted: min, solved: min, firstTryPct: 100 }))).toBe('ALREADY_KNEW_IT');
     expect(readTopic(topic({ attempted: min }))).toBe('LITTLE_STUDY_STUCK');
+    expect(readTopic(topic({ selfStudyMinutes: 180, attempted: min, solved: min, firstTryPct: 100 }))).toBe('STUDY_CONFIRMED');
+    expect(readTopic(topic({ selfStudyMinutes: 180, attempted: min }))).toBe('HOURS_WITHOUT_RESULT');
   });
 
-  it('reads a single attempted problem once the topic has study', () => {
-    expect(readTopic(topic({ selfStudyMinutes: 180, attempted: 1, solved: 1, firstTryPct: 100 }))).toBe('STUDY_CONFIRMED');
-    expect(readTopic(topic({ selfStudyMinutes: 180, attempted: 1 }))).toBe('HOURS_WITHOUT_RESULT');
+  it('reads "did not practice" without a minimum of problems', () => {
+    expect(readTopic(topic({ selfStudyMinutes: 1 }))).toBe('DID_NOT_PRACTICE');
   });
 
-  it('separates "little study" from "studied" at the documented minutes', () => {
+  it('uses the same minutes for "studied" and for "little study" in a good and in a poor result', () => {
     const poor = { attempted: 4, solved: 1, firstTryPct: 0, sawSolutionFirst: 0 };
-    expect(readTopic({ ...poor, selfStudyMinutes: READING_STUDIED_MINUTES - 1 })).toBe('LITTLE_STUDY_STUCK');
-    expect(readTopic({ ...poor, selfStudyMinutes: READING_STUDIED_MINUTES })).toBe('HOURS_WITHOUT_RESULT');
-
     const good = { attempted: 5, solved: 5, firstTryPct: 80, sawSolutionFirst: 0 };
-    expect(readTopic({ ...good, selfStudyMinutes: READING_LITTLE_STUDY_MINUTES - 1 })).toBe('ALREADY_KNEW_IT');
-    expect(readTopic({ ...good, selfStudyMinutes: READING_LITTLE_STUDY_MINUTES })).toBe('STUDY_CONFIRMED');
+    const at = (result: typeof poor, selfStudyMinutes: number) => readTopic({ ...result, selfStudyMinutes });
+
+    expect(at(good, READING_LITTLE_STUDY_MINUTES - 1)).toBe('ALREADY_KNEW_IT');
+    expect(at(poor, READING_LITTLE_STUDY_MINUTES - 1)).toBe('LITTLE_STUDY_STUCK');
+    // Between the two values, the same minutes give no reading to either result.
+    for (const minutes of [READING_LITTLE_STUDY_MINUTES, READING_STUDIED_MINUTES - 1]) {
+      expect(at(good, minutes)).toBeNull();
+      expect(at(poor, minutes)).toBeNull();
+    }
+    expect(at(good, READING_STUDIED_MINUTES)).toBe('STUDY_CONFIRMED');
+    expect(at(poor, READING_STUDIED_MINUTES)).toBe('HOURS_WITHOUT_RESULT');
+    expect(READING_LITTLE_STUDY_MINUTES).toBeLessThan(READING_STUDIED_MINUTES);
+  });
+
+  // Eleven members, one topic each.
+  it.each([
+    ['studied a lot, solves most on their own', { selfStudyMinutes: 240, attempted: 6, solved: 5, firstTryPct: 60, sawSolutionFirst: 1 }, 'STUDY_CONFIRMED'],
+    ['studied a lot, solves few', { selfStudyMinutes: 300, attempted: 5, solved: 1, firstTryPct: 0, sawSolutionFirst: 1 }, 'HOURS_WITHOUT_RESULT'],
+    ['studied a lot, solves all after opening the solution', { selfStudyMinutes: 200, attempted: 4, solved: 4, firstTryPct: 25, sawSolutionFirst: 3 }, 'HOURS_WITHOUT_RESULT'],
+    ['no study, everything at the first submission', { selfStudyMinutes: 0, attempted: 3, solved: 3, firstTryPct: 100, sawSolutionFirst: 0 }, 'ALREADY_KNEW_IT'],
+    ['little study, solves all after several submissions', { selfStudyMinutes: 30, attempted: 4, solved: 4, firstTryPct: 25, sawSolutionFirst: 0 }, null],
+    ['little study, solves few', { selfStudyMinutes: 45, attempted: 4, solved: 1, firstTryPct: 0, sawSolutionFirst: 2 }, 'LITTLE_STUDY_STUCK'],
+    ['no study, tried two and solved none', { selfStudyMinutes: 0, attempted: 2, solved: 0, firstTryPct: null, sawSolutionFirst: 0 }, 'LITTLE_STUDY_STUCK'],
+    ['studied a lot, one problem solved at once', { selfStudyMinutes: 400, attempted: 1, solved: 1, firstTryPct: 100, sawSolutionFirst: 0 }, null],
+    ['no study, one problem failed', { selfStudyMinutes: 0, attempted: 1, solved: 0, firstTryPct: null, sawSolutionFirst: 0 }, null],
+    ['study between the two values, solves most', { selfStudyMinutes: 110, attempted: 5, solved: 4, firstTryPct: 75, sawSolutionFirst: 0 }, null],
+    ['studied, solves half', { selfStudyMinutes: 180, attempted: 4, solved: 2, firstTryPct: 50, sawSolutionFirst: 1 }, null],
+  ] as const)('reads the member who %s', (_who, input, expected) => {
+    expect(readTopic(input)).toBe(expected);
   });
 
   it('asks for the first-try percentage before saying the member already knew the topic', () => {
