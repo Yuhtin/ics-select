@@ -3,6 +3,7 @@
 import { use } from 'react';
 import { ApiErrorResponse } from '../../../../../lib/api/client';
 import { useProblem } from '../../../../../lib/queries/problems';
+import { BackToPlanItem } from '../../../../../components/problems/plan-item-link';
 import { ProblemWorkspace } from '../../../../../components/problems/problem-workspace';
 import { Button } from '../../../../../components/ui/button';
 
@@ -25,5 +26,10 @@ export default function MeProblemPage({ params }: { params: Promise<{ slug: stri
       </section>
     );
   }
-  return <ProblemWorkspace key={data.slug} problem={data} />;
+  return (
+    <>
+      <BackToPlanItem />
+      <ProblemWorkspace key={data.slug} problem={data} />
+    </>
+  );
 }

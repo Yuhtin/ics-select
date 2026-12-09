@@ -52,6 +52,16 @@ export type ProblemTopicDto = {
   topicOrder: number;
 };
 
+/** The problem solved on the platform for a plan item's material, with the signed-in member's own progress. */
+export type LinkedProblem = {
+  slug: string;
+  status: ProblemStatus;
+  submissions: number;
+  /** Position of the first accepted submission among the member's own; null while there is none. */
+  acceptedAtSubmission: number | null;
+  solvedAfterViewingSolution: boolean;
+};
+
 export type ProblemListItemDto = {
   slug: string;
   title: string;

@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ItemOutcome } from '@ics-select/shared';
 import { apiFetch } from '../api/client';
+import type { LinkedProblem } from './problems';
 
 export type HomeItem = {
   id: string;
@@ -18,6 +19,8 @@ export type HomeItem = {
   scheduledAt: string | null;
   scheduledMinutes: number | null;
   carriedFromItemId: string | null;
+  /** The problem solved on the platform for this material. Absent or null when there is none. */
+  problem?: LinkedProblem | null;
 };
 
 export type CarryOverReflection = {
