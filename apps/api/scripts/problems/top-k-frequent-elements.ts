@@ -31,8 +31,7 @@ Contar as ocorrências e ordenar os valores pela contagem custa \`O(n log n)\`. 
   returnType: 'list[int]',
   starterCode: `def top_k_frequent(nums: list[int], k: int) -> list[int]:
     # Write your solution here
-    pass
-`,
+    pass`,
   comparison: 'ANY_ORDER_OUTER',
   harness: 'FUNCTION',
   wave: 1,

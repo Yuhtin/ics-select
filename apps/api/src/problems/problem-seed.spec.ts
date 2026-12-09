@@ -269,6 +269,12 @@ describe('problemSeedIssues', () => {
     ]);
   });
 
+  it.each(['\n', '\n\n\n', '  ', '\n    \n'])('refuses starter code ending with %j', (tail) => {
+    expect(lines(seed({ starterCode: `def add(a: int, b: int) -> int:\n    pass${tail}` }))).toEqual([
+      'sum: starterCode: ends with blank lines or spaces',
+    ]);
+  });
+
   it('requires the solution to define the declared function', () => {
     expect(lines(seed({ solutionCode: 'def other(a, b):\n    return a + b\n' }))).toEqual([
       'sum: solutionCode: does not define the declared function (no top-level "def add(...)")',

@@ -28,8 +28,7 @@ Comparar todos os pares funciona, mas custa \`O(n²)\`. Consegue resolver passan
   returnType: 'list[int]',
   starterCode: `def two_sum(nums: list[int], target: int) -> list[int]:
     # Write your solution here
-    pass
-`,
+    pass`,
   comparison: 'EXACT',
   harness: 'FUNCTION',
   wave: 1,
