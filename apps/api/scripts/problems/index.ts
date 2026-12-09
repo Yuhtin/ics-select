@@ -1,5 +1,6 @@
 import type { ProblemSeed } from './types';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
+import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { groupAnagrams } from './group-anagrams';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
@@ -23,4 +24,5 @@ export const PROBLEMS: ProblemSeed[] = [
   validParentheses,
   plusOne,
   longestConsecutiveSequence,
+  containerWithMostWater,
 ];
