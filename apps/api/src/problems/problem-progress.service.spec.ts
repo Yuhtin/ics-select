@@ -19,7 +19,8 @@ describe('ProblemProgressService', () => {
   let prisma: any;
   // In-memory stand-in for the member's progress row and their accepted submission.
   let stored: { firstOpenedAt: Date; solutionViewedAt: Date | null; firstSolvedAt: Date | null } | null;
-  let acceptedSubmission: { id: string } | null;
+  // The member's earliest accepted submission on the problem, if any.
+  let acceptedSubmission: { createdAt: Date } | null;
 
   beforeEach(async () => {
     stored = null;
@@ -47,6 +48,8 @@ describe('ProblemProgressService', () => {
         findUnique: jest.fn(async () => stored && { ...stored }),
         findUniqueOrThrow: jest.fn(async () => ({ ...stored! })),
       },
+      // The statement that holds the member's progress row.
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'pp1' }]),
       $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
     const mod = await Test.createTestingModule({
@@ -71,6 +74,26 @@ describe('ProblemProgressService', () => {
         firstOpenedAt: OPENED.toISOString(), solutionViewedAt: VIEWED.toISOString(), firstSolvedAt: SOLVED.toISOString(),
       });
       expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('gives a row with no first-solved time the time of the earliest accepted submission', async () => {
+      stored = { firstOpenedAt: OPENED, solutionViewedAt: null, firstSolvedAt: null };
+      acceptedSubmission = { createdAt: SOLVED };
+      await expect(svc.open(member, 'two-sum')).resolves.toEqual({
+        firstOpenedAt: OPENED.toISOString(), solutionViewedAt: null, firstSolvedAt: SOLVED.toISOString(),
+      });
+      expect(prisma.problemSubmission.findFirst).toHaveBeenCalledWith({
+        where: { ...KEY, verdict: 'ACCEPTED' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true },
+      });
+      expect(prisma.problemProgress.updateMany).toHaveBeenCalledWith({
+        where: { ...KEY, firstSolvedAt: null }, data: { firstSolvedAt: SOLVED },
+      });
+    });
+
+    it('does not look for submissions once the first-solved time is stored', async () => {
+      stored = { firstOpenedAt: OPENED, solutionViewedAt: null, firstSolvedAt: SOLVED };
+      await svc.open(member, 'two-sum');
+      expect(prisma.problemSubmission.findFirst).not.toHaveBeenCalled();
     });
 
     it('does not select the solution', async () => {
@@ -106,6 +129,30 @@ describe('ProblemProgressService', () => {
       });
     });
 
+    it('holds the caller’s progress row before looking for an accepted submission', async () => {
+      await svc.openSolution(member, 'two-sum');
+      const order = (fn: jest.Mock): number => fn.mock.invocationCallOrder[0]!;
+      const lock = prisma.$queryRaw.mock.calls[0];
+      expect(lock[0].join('?')).toBe(
+        'SELECT "id" FROM "ProblemProgress" WHERE "userId" = ? AND "problemId" = ? FOR UPDATE',
+      );
+      expect(lock.slice(1)).toEqual(['m1', 'p1']);
+      // Row created, row held, accepted submission read, view written.
+      expect(order(prisma.problemProgress.createMany)).toBeLessThan(order(prisma.$queryRaw));
+      expect(order(prisma.$queryRaw)).toBeLessThan(order(prisma.problemSubmission.findFirst));
+      expect(order(prisma.problemSubmission.findFirst)).toBeLessThan(order(prisma.problemProgress.updateMany));
+    });
+
+    it('records no view and fills the first-solved time when an accepted submission exists but the row has none', async () => {
+      stored = { firstOpenedAt: OPENED, solutionViewedAt: null, firstSolvedAt: null };
+      acceptedSubmission = { createdAt: SOLVED };
+      const dto = await svc.openSolution(member, 'two-sum');
+      expect(dto.code).toBe(SOLUTION);
+      expect(dto.progress).toEqual({
+        firstOpenedAt: OPENED.toISOString(), solutionViewedAt: null, firstSolvedAt: SOLVED.toISOString(),
+      });
+    });
+
     it('writes the view inside one transaction', async () => {
       await svc.openSolution(member, 'two-sum');
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -120,13 +167,13 @@ describe('ProblemProgressService', () => {
 
     it('stores no view for a caller with an accepted submission', async () => {
       stored = { firstOpenedAt: OPENED, solutionViewedAt: null, firstSolvedAt: SOLVED };
-      acceptedSubmission = { id: 's1' };
+      acceptedSubmission = { createdAt: SOLVED };
       const dto = await svc.openSolution(member, 'two-sum');
       expect(dto.code).toBe(SOLUTION);
       expect(dto.progress).toEqual({
         firstOpenedAt: OPENED.toISOString(), solutionViewedAt: null, firstSolvedAt: SOLVED.toISOString(),
       });
-      expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
+      expect(stored).toEqual({ firstOpenedAt: OPENED, solutionViewedAt: null, firstSolvedAt: SOLVED });
     });
 
     it('creates the progress row when the solution is the first thing the caller opens', async () => {

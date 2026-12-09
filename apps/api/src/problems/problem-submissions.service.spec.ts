@@ -53,11 +53,15 @@ describe('ProblemSubmissionsService', () => {
         create: jest.fn(async ({ data }: any) => row({ ...data, failedCase: data.failedCase ?? null })),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(row()),
+        // The member's earliest accepted submission on the problem.
+        findFirst: jest.fn().mockResolvedValue({ createdAt: NOW }),
       },
       problemProgress: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      // The statement that holds the member's progress row.
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'pp1' }]),
       // The callback gets the same fake, so its writes are observed like any other.
       $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
@@ -207,7 +211,7 @@ describe('ProblemSubmissionsService', () => {
       expect(err.getStatus()).toBe(429);
       expect(err.getResponse()).toEqual({ error: { code: RATE_LIMITED_CODE, message: expect.stringContaining('500') } });
       expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
-      expect(Object.keys(prisma.problemSubmission)).toEqual(['count', 'create', 'findMany', 'findUnique']);
+      expect(Object.keys(prisma.problemSubmission)).toEqual(['count', 'create', 'findMany', 'findUnique', 'findFirst']);
     });
 
     it('answers 401 when the caller’s account no longer exists', async () => {
@@ -231,10 +235,38 @@ describe('ProblemSubmissionsService', () => {
       });
     });
 
+    it('takes the first-solved time from the earliest accepted submission, not from the one being stored', async () => {
+      const earlier = new Date('2026-11-01T10:30:00Z');
+      prisma.problemSubmission.findFirst.mockResolvedValue({ createdAt: earlier });
+      await svc.create(member, 'two-sum', accepted);
+      expect(prisma.problemSubmission.findFirst).toHaveBeenCalledWith({
+        where: { userId: 'm1', problemId: 'p1', verdict: 'ACCEPTED' },
+        orderBy: { createdAt: 'asc' },
+        select: { createdAt: true },
+      });
+      expect(prisma.problemProgress.updateMany.mock.calls[0][0].data).toEqual({ firstSolvedAt: earlier });
+    });
+
+    it('holds the member’s progress row before storing an accepted submission', async () => {
+      await svc.create(member, 'two-sum', accepted);
+      const order = (fn: jest.Mock): number => fn.mock.invocationCallOrder[0]!;
+      const lock = prisma.$queryRaw.mock.calls[0];
+      expect(lock[0].join('?')).toBe(
+        'SELECT "id" FROM "ProblemProgress" WHERE "userId" = ? AND "problemId" = ? FOR UPDATE',
+      );
+      expect(lock.slice(1)).toEqual(['m1', 'p1']);
+      // Row created, row held, submission stored, earliest accepted read, first-solved written.
+      expect(order(prisma.problemProgress.createMany)).toBeLessThan(order(prisma.$queryRaw));
+      expect(order(prisma.$queryRaw)).toBeLessThan(order(prisma.problemSubmission.create));
+      expect(order(prisma.problemSubmission.create)).toBeLessThan(order(prisma.problemSubmission.findFirst));
+      expect(order(prisma.problemSubmission.findFirst)).toBeLessThan(order(prisma.problemProgress.updateMany));
+    });
+
     it('leaves the progress untouched for a submission that is not accepted', async () => {
       await svc.create(member, 'two-sum', wrong);
       expect(prisma.problemSubmission.create).toHaveBeenCalledTimes(1);
       expect(prisma.problemProgress.createMany).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
       expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
     });
 

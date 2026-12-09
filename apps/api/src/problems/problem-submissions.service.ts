@@ -22,7 +22,7 @@ import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { RATE_LIMITED_CODE } from '../common/throttle/user-throttler.guard.js';
 import { batteryHash } from './battery-hash.js';
-import { isMissingUser, recordFirstSolved } from './problem-progress.service.js';
+import { isMissingUser, lockProgress, syncFirstSolved } from './problem-progress.service.js';
 
 export interface ProblemBatteryDto {
   /** Fingerprint of these cases; a Submit sends it back with its result. */
@@ -151,6 +151,8 @@ export class ProblemSubmissionsService {
     try {
       // The submission and the first-solved time it may set are stored together.
       row = await this.prisma.$transaction(async (tx) => {
+        // An accepted submission holds the member's progress row before it is stored.
+        if (input.verdict === 'ACCEPTED') await lockProgress(tx, user.sub, problem.id);
         const created = await tx.problemSubmission.create({
           data: {
             userId: user.sub,
@@ -169,7 +171,7 @@ export class ProblemSubmissionsService {
           },
           select: DETAIL_SELECT,
         });
-        if (created.verdict === 'ACCEPTED') await recordFirstSolved(tx, user.sub, problem.id, created.createdAt);
+        if (created.verdict === 'ACCEPTED') await syncFirstSolved(tx, user.sub, problem.id);
         return created;
       });
     } catch (err) {
