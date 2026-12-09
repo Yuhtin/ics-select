@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProblemListItemDto, ProblemTopicDto } from '../queries/problems';
-import { readProblemFilters, topicsOf, visibleProblems, writeProblemFilters, type ProblemFilters } from './list';
+import { knownFilters, readProblemFilters, topicsOf, visibleProblems, writeProblemFilters, type ProblemFilters } from './list';
 
 const topic = (slug: string, topicOrder: number, isPrimary: boolean, order: number | null = null): ProblemTopicDto => ({
   id: `t-${slug}`, slug, label: slug, isPrimary, order, topicOrder,
@@ -36,8 +36,10 @@ describe('visibleProblems', () => {
     expect(slugs({ topic: 'heap', status: 'SOLVED' })).toEqual([]);
   });
 
-  it('matches nothing for a topic no problem covers', () => {
+  it('a topic no problem covers matches nothing, and knownFilters drops it', () => {
     expect(slugs({ topic: 'graph' })).toEqual([]);
+    expect(knownFilters({ ...ANY, topic: 'graph', status: 'SOLVED' }, problems)).toEqual({ ...ANY, status: 'SOLVED' });
+    expect(knownFilters({ ...ANY, topic: 'heap' }, problems)).toEqual({ ...ANY, topic: 'heap' });
   });
 });
 

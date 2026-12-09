@@ -9,6 +9,7 @@ import { useProblems, type ProblemListItemDto, type ProblemStatus } from '../../
 import {
   DIFFICULTIES,
   STATUSES,
+  knownFilters,
   readProblemFilters,
   topicsOf,
   visibleProblems,
@@ -128,10 +129,10 @@ function ProblemList() {
   if (data.length === 0) return <p className={NOTE}>No problems yet.</p>;
 
   // The filters live in the query string, so a reload or a shared link keeps them.
-  const filters = readProblemFilters(searchParams);
+  const filters = knownFilters(readProblemFilters(searchParams), data);
   const setFilters = (next: Partial<ProblemFilters>) => {
     // Read from the address itself: two changes in a row both count.
-    const current = readProblemFilters(new URLSearchParams(window.location.search));
+    const current = knownFilters(readProblemFilters(new URLSearchParams(window.location.search)), data);
     const query = writeProblemFilters({ ...current, ...next });
     // The App Router keeps useSearchParams in step with the History API.
     window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname);
@@ -152,7 +153,7 @@ function ProblemList() {
           <label className="flex items-center gap-3">
             <span className={GROUP_LABEL}>Topic</span>
             <select
-              value={topics.some((t) => t.slug === filters.topic) ? filters.topic! : ''}
+              value={filters.topic ?? ''}
               onChange={(e) => setFilters({ topic: e.target.value || null })}
               className={clsx(
                 'min-h-9 rounded-input border border-border-token bg-surface px-3 font-sans text-xs text-fg',

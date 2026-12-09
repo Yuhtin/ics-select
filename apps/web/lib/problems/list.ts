@@ -41,6 +41,12 @@ export function topicsOf(problems: readonly ProblemListItemDto[]): ProblemTopicD
   return [...bySlug.values()].sort((a, b) => a.topicOrder - b.topicOrder || a.label.localeCompare(b.label));
 }
 
+/** `filters` with a topic that no problem covers taken as no topic filter. */
+export function knownFilters(filters: ProblemFilters, problems: readonly ProblemListItemDto[]): ProblemFilters {
+  const known = filters.topic !== null && problems.some((p) => p.topics.some((t) => t.slug === filters.topic));
+  return known ? filters : { ...filters, topic: null };
+}
+
 /**
  * The problems that match `filters`, in the learning order of the library
  * surfaces. A topic filter matches any topic the problem covers and orders
