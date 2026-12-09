@@ -1,4 +1,5 @@
 import { clsx } from 'clsx';
+import { CheckCircle2 } from 'lucide-react';
 import { VERDICT_LABELS, type SubmissionSummary } from '@ics-select/shared';
 import { formatRelativeFromIso } from '../../lib/format/time';
 import { Button } from '../ui/button';
@@ -15,6 +16,8 @@ interface SubmissionHistoryProps {
   onOpen: (submission: SubmissionSummary) => void;
   /** Set when opening a submission failed. */
   openError: string | null;
+  /** How the member solved the problem, shown beside the heading; null while it is not solved. */
+  solved?: string | null;
 }
 
 const NOTE = 'font-sans text-sm text-fg-mute';
@@ -25,11 +28,19 @@ function formatElapsed(ms: number): string {
 
 /** The member's own submissions for the problem, newest first. Opening one loads its code. */
 export function SubmissionHistory({
-  submissions, isLoading, isError, onRetry, openId, disabled, onOpen, openError,
+  submissions, isLoading, isError, onRetry, openId, disabled, onOpen, openError, solved,
 }: SubmissionHistoryProps) {
   return (
     <section aria-label="Submissions" className="space-y-4">
-      <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Submissions</h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Submissions</h2>
+        {solved && (
+          <p data-testid="solved-status" className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-success">
+            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />
+            {solved}
+          </p>
+        )}
+      </div>
       {openError && (
         <p role="alert" className="rounded-card border border-border-token border-l-[3px] border-l-danger bg-surface p-4 font-sans text-sm text-fg-soft">
           {openError}

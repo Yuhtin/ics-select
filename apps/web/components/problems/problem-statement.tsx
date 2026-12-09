@@ -12,7 +12,7 @@ function inline(text: string): ReactNode {
 }
 
 /** Renders the statement's markdown subset: paragraphs, `- ` bullets, `## ` headings, inline code. */
-function StatementBody({ source }: { source: string }) {
+export function StatementBody({ source }: { source: string }) {
   const blocks = source.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
   return (
     <div className="space-y-4 font-sans text-[15px] leading-relaxed text-fg-soft">

@@ -22,14 +22,17 @@ import {
   fetchProblemBattery,
   fetchSubmission,
   problemKeys,
+  useProblemProgress,
   useSubmissions,
   type ProblemDto,
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
+import { solvedLabel } from '../../lib/problems/progress';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
+import { ProblemSolution } from './problem-solution';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
 import { SubmissionHistory } from './submission-history';
@@ -117,6 +120,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const recorded = useRef<string | null>(null);
   const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
+  // Loading the page records the member's first open of the problem.
+  const progress = useProblemProgress(problem.slug);
   const busy = activity !== null;
 
   useEffect(() => {
@@ -201,6 +206,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       setOpenId(stored.id);
       setView({ kind: 'submission', submission: stored, unsaved: null, fromHistory: false });
       await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
+      // The first accepted submission sets the first-solved time.
+      if (stored.verdict === 'ACCEPTED' && !progress.data?.firstSolvedAt) {
+        await queryClient.invalidateQueries({ queryKey: problemKeys.progress(problem.slug), exact: true });
+      }
     } catch (err) {
       const apiError = err instanceof ApiErrorResponse ? err : null;
       if (!retried && apiError?.apiError?.code === BATTERY_MISMATCH_CODE) {
@@ -307,7 +316,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
-        <ProblemStatement problem={problem} />
+        <div className="min-w-0 space-y-8">
+          <ProblemStatement problem={problem} />
+          {/* A Submit in flight may solve the problem, so the section waits for its result. */}
+          <ProblemSolution slug={problem.slug} progress={progress.data} disabled={activity === 'submit'} />
+        </div>
 
         <div className="min-w-0 space-y-6">
           <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
@@ -387,6 +400,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             disabled={busy}
             onOpen={openSubmission}
             openError={openError}
+            solved={solvedLabel(progress.data)}
           />
         </div>
       </div>

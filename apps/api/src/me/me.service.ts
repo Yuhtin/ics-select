@@ -12,7 +12,18 @@ export class MeService {
   async exportForUser(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('user not found');
-    const [problemSubmissionsTotal, problemSubmissions, availability, memberships, plans, attendance] = await Promise.all([
+    const [problemProgress, problemSubmissionsTotal, problemSubmissions, availability, memberships, plans, attendance] = await Promise.all([
+      // One row per problem the member has opened.
+      this.prisma.problemProgress.findMany({
+        where: { userId },
+        orderBy: { firstOpenedAt: 'asc' },
+        select: {
+          problem: { select: { slug: true, title: true } },
+          firstOpenedAt: true,
+          solutionViewedAt: true,
+          firstSolvedAt: true,
+        },
+      }),
       this.prisma.problemSubmission.count({ where: { userId } }),
       // The most recent ones, newest first; the total says when there are more.
       this.prisma.problemSubmission.findMany({
@@ -66,6 +77,7 @@ export class MeService {
       memberships,
       plans,
       attendance,
+      problemProgress,
       problemSubmissions,
       problemSubmissionsTotal,
       problemSubmissionsTruncated: problemSubmissionsTotal > problemSubmissions.length,

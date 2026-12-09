@@ -84,13 +84,30 @@ type MockOptions = {
   rejectSave?: boolean;
   /** The API reports the failing case without its input and expected output, for this reason. */
   omitCase?: OmittedReason;
+  /** The member's stored progress on the problem. The mock updates this object as the API would. */
+  progress?: Progress;
+  /** How many solution requests answer 500 before one is served. */
+  solutionFailures?: number;
+  /** Every record of the problem being opened answers 429. */
+  progressRateLimited?: boolean;
 };
+
+type Progress = { firstOpenedAt: string | null; solutionViewedAt: string | null; firstSolvedAt: string | null };
+const noProgress = (): Progress => ({ firstOpenedAt: null, solutionViewedAt: null, firstSolvedAt: null });
+
+// Served only by the solution endpoint. The markup in it must reach the page as text.
+const SOLUTION_CODE =
+  'def two_sum(nums: list[int], target: int) -> list[int]:\n    seen = {}  # <img src=x data-testid="injected">\n    return [seen[target - n], i]';
+const SOLUTION_EXPLANATION =
+  'A ideia é consultar um dicionário com os valores já vistos.\n\nTempo `O(n)` e espaço `O(n)`. <b data-testid="injected">x</b>';
 
 // The fingerprint served with the cases on the n-th load of the battery.
 const batteryHashOf = (load: number) => String(load % 10).repeat(64);
 
 async function mockProblemPage(page: Page, options: MockOptions = {}) {
   let mismatchesLeft = options.batteryMismatches ?? 0;
+  let solutionFailuresLeft = options.solutionFailures ?? 0;
+  const progress = options.progress ?? noProgress();
   let batteryLoads = 0;
   // In-memory stand-in for the submissions API, newest first.
   const submissions = [...(options.submissions ?? [])];
@@ -175,6 +192,25 @@ async function mockProblemPage(page: Page, options: MockOptions = {}) {
       batteryLoads += 1;
       return route.fulfill({ json: { hash: batteryHashOf(batteryLoads), cases: battery } });
     }
+    if (/^\/problems\/[^/]+\/progress$/.test(path) && req.method() === 'POST') {
+      if (options.progressRateLimited) {
+        return route.fulfill({
+          status: 429, json: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Try again in a moment.' } },
+        });
+      }
+      progress.firstOpenedAt ??= new Date().toISOString();
+      return route.fulfill({ status: 201, json: progress });
+    }
+    if (/^\/problems\/[^/]+\/solution$/.test(path) && req.method() === 'POST') {
+      if (solutionFailuresLeft > 0) {
+        solutionFailuresLeft -= 1;
+        return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'boom' } } });
+      }
+      // Like the API: a member with no accepted submission has the first view recorded, once.
+      progress.firstOpenedAt ??= new Date().toISOString();
+      if (!progress.firstSolvedAt) progress.solutionViewedAt ??= new Date().toISOString();
+      return route.fulfill({ json: { code: SOLUTION_CODE, explanation: SOLUTION_EXPLANATION, progress } });
+    }
     if (/^\/problems\/[^/]+\/submissions$/.test(path)) {
       if (req.method() === 'GET') return route.fulfill({ json: submissions.map(summary) });
       if (options.failSave) {
@@ -211,6 +247,8 @@ async function mockProblemPage(page: Page, options: MockOptions = {}) {
       const failedCase = body.failedCase && { ...body.failedCase, ...shown };
       const created = stored({ ...body, failedCase, id: `new-${submissions.length + 1}` });
       submissions.unshift(created);
+      // Like the API: the first accepted submission sets the first-solved time.
+      if (created.verdict === 'ACCEPTED') progress.firstSolvedAt ??= created.createdAt;
       return route.fulfill({ status: 201, json: created });
     }
     if (/^\/problems\/[^/]+\/submissions\/[^/]+$/.test(path)) {
@@ -235,7 +273,13 @@ const verdict = (page: Page) => page.getByTestId('verdict');
 
 const failedCase = (page: Page) => page.getByTestId('failed-case');
 const historyRows = (page: Page) => page.getByTestId('submission-row');
-const posted = (requests: Request[]) => requests.filter((r) => r.method() === 'POST').map((r) => r.postDataJSON());
+const pathOf = (r: Request) => new URL(r.url()).pathname;
+// The bodies of the submissions sent to be stored.
+const posted = (requests: Request[]) =>
+  requests.filter((r) => r.method() === 'POST' && pathOf(r).endsWith('/submissions')).map((r) => r.postDataJSON());
+const solutionRequests = (requests: Request[]) => requests.filter((r) => pathOf(r).endsWith('/solution'));
+const solutionToggle = (page: Page) => page.getByRole('button', { name: 'Solution', exact: true });
+const solutionCode = (page: Page) => page.getByTestId('solution-code');
 const executedCases = (page: Page) =>
   page.evaluate(() => (window as unknown as { __executedCases: number }).__executedCases);
 
@@ -288,7 +332,8 @@ test('a correct solution passes every example and Run stores nothing', async ({ 
       cases: problem.examples.map((e) => ({ args: e.args })),
     },
   ]);
-  expect(requests.filter((r) => r.method() !== 'GET')).toHaveLength(0);
+  // Besides the record that the problem was opened, Run sends nothing to be stored.
+  expect(requests.filter((r) => r.method() !== 'GET').map(pathOf)).toEqual(['/problems/two-sum/progress']);
 });
 
 test('a wrong solution shows input, expected and output of the failing case', async ({ page }) => {
@@ -815,5 +860,200 @@ test.describe('Submit', () => {
     await historyRows(page).nth(1).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(editor(page)).toContainText('# correct');
+  });
+});
+
+test.describe('Solution', () => {
+  test('loading the problem records the open once and requests no solution', async ({ page }) => {
+    const progress = noProgress();
+    const requests = await mockProblemPage(page, { progress });
+    await page.goto('/me/problems/two-sum');
+
+    await expect(solutionToggle(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(solutionCode(page)).toHaveCount(0);
+    await expect(page.getByText('consultar um dicionário')).toHaveCount(0);
+    await expect(page.getByText('No submissions yet.')).toBeVisible();
+    expect(requests.filter((r) => pathOf(r).endsWith('/progress'))).toHaveLength(1);
+    expect(solutionRequests(requests)).toHaveLength(0);
+    expect(progress.firstOpenedAt).not.toBeNull();
+    expect(progress.solutionViewedAt).toBeNull();
+    // The problem itself is served without its solution.
+    expect(JSON.stringify(problem)).not.toContain('seen = {}');
+  });
+
+  test('a member who has not solved the problem confirms first, and the view is recorded once', async ({ page }) => {
+    const progress = noProgress();
+    const requests = await mockProblemPage(page, { progress });
+    await page.goto('/me/problems/two-sum');
+
+    await solutionToggle(page).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Show the solution before solving?');
+    await expect(dialog).toContainText('is recorded');
+    await expect(dialog).toContainText('may be visible to the program admin');
+    expect(solutionRequests(requests)).toHaveLength(0);
+
+    await dialog.getByRole('button', { name: 'Show solution' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(solutionCode(page)).toContainText('def two_sum(nums: list[int], target: int) -> list[int]:');
+    await expect(page.getByTestId('solution-explanation')).toContainText('consultar um dicionário');
+    await expect(solutionToggle(page)).toHaveAttribute('aria-expanded', 'true');
+    const viewedAt = progress.solutionViewedAt;
+    expect(viewedAt).not.toBeNull();
+
+    // Collapsing and opening again asks nothing and requests nothing.
+    await solutionToggle(page).click();
+    await expect(solutionCode(page)).toHaveCount(0);
+    await solutionToggle(page).click();
+    await expect(solutionCode(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(1);
+
+    // On a later visit the view is already recorded: the section opens directly.
+    await page.reload();
+    await solutionToggle(page).click();
+    await expect(solutionCode(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(2);
+    expect(progress.solutionViewedAt).toBe(viewedAt);
+  });
+
+  test('cancelling the confirmation requests nothing, records nothing and shows nothing', async ({ page }) => {
+    const progress = noProgress();
+    const requests = await mockProblemPage(page, { progress });
+    await page.goto('/me/problems/two-sum');
+
+    await solutionToggle(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Keep trying' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(solutionToggle(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(solutionCode(page)).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(0);
+    expect(progress.solutionViewedAt).toBeNull();
+
+    // Asking again shows the confirmation again.
+    await solutionToggle(page).click();
+    await expect(page.getByRole('dialog')).toContainText('Show the solution before solving?');
+  });
+
+  test('a member who already solved the problem opens the solution directly, with no view recorded', async ({ page }) => {
+    const progress = { ...noProgress(), firstOpenedAt: '2026-12-01T10:00:00.000Z', firstSolvedAt: '2026-12-01T10:30:00.000Z' };
+    const requests = await mockProblemPage(page, { progress, submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved');
+
+    await solutionToggle(page).click();
+    await expect(solutionCode(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(1);
+    expect(progress.solutionViewedAt).toBeNull();
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved');
+  });
+
+  test('solving on this visit lets the solution open directly afterwards', async ({ page }) => {
+    const progress = noProgress();
+    await mockProblemPage(page, { progress });
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('solved-status')).toHaveCount(0);
+
+    await submitCode(page, WRONG);
+    await expect(verdict(page)).toHaveText('Wrong Answer');
+    await expect(page.getByTestId('solved-status')).toHaveCount(0);
+
+    await submitCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved');
+
+    await solutionToggle(page).click();
+    await expect(solutionCode(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(progress.solutionViewedAt).toBeNull();
+  });
+
+  test('solving after viewing the solution is labelled as such', async ({ page }) => {
+    const progress = noProgress();
+    await mockProblemPage(page, { progress });
+    await page.goto('/me/problems/two-sum');
+
+    await solutionToggle(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Show solution' }).click();
+    await expect(solutionCode(page)).toBeVisible();
+    // The editor takes input again once the dialog has left the page.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await submitCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved after viewing the solution');
+    expect(progress.solutionViewedAt).not.toBeNull();
+    expect(progress.firstSolvedAt).not.toBeNull();
+  });
+
+  test('the solution and its explanation are shown as text', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await solutionToggle(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Show solution' }).click();
+
+    await expect(solutionCode(page)).toHaveText(SOLUTION_CODE);
+    await expect(page.getByTestId('solution-explanation')).toContainText('<b data-testid="injected">x</b>');
+    await expect(page.getByTestId('solution-explanation').locator('code')).toHaveText(['O(n)', 'O(n)']);
+    await expect(page.getByTestId('injected')).toHaveCount(0);
+  });
+
+  test('a view recorded at the instant of the first accepted submission, or later, is labelled Solved', async ({ page }) => {
+    const instant = '2026-12-01T10:30:00.000Z';
+    const progress = { firstOpenedAt: '2026-12-01T10:00:00.000Z', solutionViewedAt: instant, firstSolvedAt: instant };
+    await mockProblemPage(page, { progress, submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved');
+  });
+
+  test('the section cannot be opened while a Submit is running', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await expect(solutionToggle(page)).toBeEnabled();
+    await submitCode(page, 'def two_sum(nums, target):\n    pass  # hangs');
+    await expect(page.getByRole('button', { name: 'Submitting…' })).toBeVisible();
+
+    await expect(solutionToggle(page)).toBeDisabled();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(0);
+  });
+
+  test('a rate-limited record of the open is sent once and the page stays usable', async ({ page }) => {
+    const requests = await mockProblemPage(page, { progressRateLimited: true });
+    await page.goto('/me/problems/two-sum');
+    await runCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+
+    // Coming back to the window asks for nothing again.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(1500);
+    expect(requests.filter((r) => pathOf(r).endsWith('/progress'))).toHaveLength(1);
+
+    // With the progress unknown, the section asks before requesting the solution.
+    await solutionToggle(page).click();
+    await expect(page.getByRole('dialog')).toContainText('Show the solution before solving?');
+    expect(solutionRequests(requests)).toHaveLength(0);
+  });
+
+  test('a solution that cannot be loaded is reported and can be retried without asking again', async ({ page }) => {
+    const requests = await mockProblemPage(page, { solutionFailures: 1 });
+    await page.goto('/me/problems/two-sum');
+    await solutionToggle(page).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Show solution' }).click();
+
+    const alert = page.getByRole('alert').filter({ hasText: 'Could not load the solution.' });
+    await expect(alert).toBeVisible();
+    await expect(solutionCode(page)).toHaveCount(0);
+
+    await alert.getByRole('button', { name: 'Try again' }).click();
+    await expect(solutionCode(page)).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(2);
   });
 });

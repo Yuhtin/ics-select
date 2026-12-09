@@ -130,6 +130,7 @@ model User {
   opportunitiesCreated Opportunity[]
   opportunityInterests OpportunityInterest[]
   problemSubmissions   ProblemSubmission[]
+  problemProgress      ProblemProgress[]
 }
 
 // Allowlist for first-login. Admin pre-registers an email with a role; the
@@ -643,6 +644,7 @@ model Problem {
   libraryItem LibraryItem?      @relation(fields: [libraryItemId], references: [id], onDelete: SetNull)
   testCases   ProblemTestCase[]
   submissions ProblemSubmission[]
+  progress    ProblemProgress[]
 }
 
 model ProblemTestCase {
@@ -696,4 +698,24 @@ model ProblemSubmission {
   problem Problem @relation(fields: [problemId], references: [id], onDelete: Restrict)
 
   @@index([userId, problemId, createdAt(sort: Desc)])
+}
+
+// A member's progress on one problem: when it was first opened, when the
+// official solution was opened before solving (null if never), and when the
+// first accepted submission was stored (null if never).
+model ProblemProgress {
+  id               String    @id @default(cuid())
+  userId           String
+  problemId        String
+  firstOpenedAt    DateTime  @default(now())
+  solutionViewedAt DateTime?
+  firstSolvedAt    DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, problemId])
+  @@index([problemId])
 }
