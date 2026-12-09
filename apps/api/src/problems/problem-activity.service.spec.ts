@@ -44,10 +44,29 @@ describe('ProblemActivityService', () => {
     expect(text).toContain('WHERE problem."slug" = ');
   });
 
+  it('writes every time of a new row from one instant of the database clock, in UTC', async () => {
+    await svc.record(member, 'two-sum', 30);
+    const { text } = sent();
+    expect(text).toContain(
+      '("id", "userId", "problemId", "activeSeconds", "firstOpenedAt", "lastActiveAt", "createdAt", "updatedAt")',
+    );
+    expect(text).toContain('t.now, t.now, t.now, t.now FROM "Problem" problem');
+    expect(text).toContain("(SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS now) t");
+    // No time is left to a column default or to the session's own clock reading.
+    expect(text).not.toMatch(/CURRENT_TIMESTAMP|now\(\)|LOCALTIMESTAMP/i);
+  });
+
+  it('gives a new row an id of its own and resolves a row that exists on the member and problem pair', async () => {
+    await svc.record(member, 'two-sum', 30);
+    const { text } = sent();
+    expect(text).toContain("SELECT 'c' || replace(gen_random_uuid()::text, '-', ''),");
+    expect(text).toContain('ON CONFLICT ("userId", "problemId") DO UPDATE SET');
+  });
+
   it('sends the member, the slug and the seconds as values of the statement', async () => {
     await svc.record(member, 'two-sum', 30);
     const { text, values } = sent();
-    expect(values.filter((v) => v === 'm1')).toHaveLength(2);
+    expect(values.filter((v) => v === 'm1')).toHaveLength(1);
     expect(values).toContain('two-sum');
     expect(values).toContain(30);
     expect(text).not.toContain('two-sum');

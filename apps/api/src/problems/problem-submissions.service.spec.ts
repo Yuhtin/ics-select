@@ -234,10 +234,12 @@ describe('ProblemSubmissionsService', () => {
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       const [text, ...values] = prisma.$executeRaw.mock.calls[0];
       const statement = text.join('?').replace(/\s+/g, ' ').trim();
-      // One statement: the submission's time and the active seconds counted so far, on a row with no first-solved time.
+      // One statement: the submission's time and the active seconds counted so far (none for a row no
+      // pulse has reached), on a row with no first-solved time.
       expect(statement).toBe(
         'UPDATE "ProblemProgress" SET "firstSolvedAt" = s."createdAt", ' +
-          '"activeSecondsAtFirstSolve" = "ProblemProgress"."activeSeconds", ' +
+          '"activeSecondsAtFirstSolve" = CASE WHEN "ProblemProgress"."lastActiveAt" IS NULL THEN NULL ' +
+          'ELSE "ProblemProgress"."activeSeconds" END, ' +
           '"updatedAt" = (clock_timestamp() AT TIME ZONE \'UTC\') ' +
           'FROM "ProblemSubmission" s WHERE s."id" = ? AND "ProblemProgress"."userId" = ? ' +
           'AND "ProblemProgress"."problemId" = ? AND "ProblemProgress"."firstSolvedAt" IS NULL',

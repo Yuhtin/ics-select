@@ -16,49 +16,58 @@ import { ProblemProgressService } from './problem-progress.service';
 import { ProblemSubmissionsService } from './problem-submissions.service';
 import { ACTIVITY_RATE_LIMIT, ProblemsController } from './problems.controller';
 import { ProblemsService } from './problems.service';
+import { isLocalDatabaseUrl } from './test-database';
 
 /**
  * Runs the activity statements against a real PostgreSQL database with the
  * migrations applied. The database is named by PROBLEMS_TEST_DATABASE_URL and
  * has to be on this machine; without the variable the suite is skipped. Every
- * row it writes belongs to users and a problem it creates, and it removes them
- * when it ends.
+ * row it writes belongs to users and a problem it creates, whose ids start
+ * with the id of the run, and it removes them when it ends.
  */
 const url = process.env.PROBLEMS_TEST_DATABASE_URL ?? '';
-const local = url !== '' && ['localhost', '127.0.0.1'].includes(new URL(url).hostname);
+const local = isLocalDatabaseUrl(url);
 if (url !== '' && !local) throw new Error('PROBLEMS_TEST_DATABASE_URL must name a database on localhost');
 const suite = local ? describe : describe.skip;
 
-const RUN = `act${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
-const SLUG = `activity-${RUN}`;
+// Unique to this run: the time it started and a random part.
+const RUN = `activity-test-${Date.now().toString(36)}-${Math.floor(Math.random() * 0x1000000).toString(36)}`;
+const SLUG = RUN;
 const PROBLEM_ID = `${RUN}-problem`;
 const CASES = [{ order: 0, args: [1], expected: 1 }];
 const SLACK = ACTIVITY_CLOCK_SLACK_SECONDS;
 
 suite('problem activity against PostgreSQL', () => {
+  jest.setTimeout(30_000);
+
   // Two clients with their own connections, as two API instances would have.
-  let first: PrismaService;
-  let second: PrismaService;
+  let first: PrismaService | undefined;
+  let second: PrismaService | undefined;
+  // A third whose session reports times in another time zone.
+  let zoned: PrismaService | undefined;
+  /** The first client, once the suite has connected. */
+  const db = (): PrismaService => first!;
   let activity: ProblemActivityService[];
   /** The service of one of the two clients, in turn. */
   const via = (i: number): ProblemActivityService => activity[i % 2]!;
   let submissions: ProblemSubmissionsService;
   let members = 0;
 
-  const connect = () => new PrismaService({ datasources: { db: { url: `${url}${url.includes('?') ? '&' : '?'}connection_limit=12` } } });
+  const connect = (extra = '') =>
+    new PrismaService({ datasources: { db: { url: `${url}${url.includes('?') ? '&' : '?'}connection_limit=12${extra}` } } });
 
   /** A new member with no progress on the problem. */
   const newMember = async () => {
     members += 1;
     const id = `${RUN}-u${members}`;
-    await first.user.create({ data: { id, email: `${id}@example.com`, name: `Member ${members}` } });
+    await db().user.create({ data: { id, email: `${id}@example.com`, name: `Member ${members}` } });
     return { sub: id, role: 'MEMBER' } as any;
   };
   const rowOf = (userId: string) =>
-    first.problemProgress.findUnique({ where: { userId_problemId: { userId, problemId: PROBLEM_ID } } });
+    db().problemProgress.findUnique({ where: { userId_problemId: { userId, problemId: PROBLEM_ID } } });
   /** Moves the instant up to which the member's time was counted to `seconds` ago. */
   const countedUntil = (userId: string, secondsAgo: number) =>
-    first.$executeRaw`
+    db().$executeRaw`
       UPDATE "ProblemProgress" SET "lastActiveAt" = (clock_timestamp() AT TIME ZONE 'UTC') - ${secondsAgo}::int * interval '1 second'
       WHERE "userId" = ${userId} AND "problemId" = ${PROBLEM_ID}`;
   const accept = (member: any) =>
@@ -67,10 +76,14 @@ suite('problem activity against PostgreSQL', () => {
       batteryHash: batteryHash(CASES), failedCase: null, elapsedMs: 3,
     } as any);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Why each request that did not complete failed. */
+  const failures = (results: PromiseSettledResult<unknown>[]) =>
+    results.flatMap((r) => (r.status === 'rejected' ? [`${r.reason?.code ?? ''} ${JSON.stringify(r.reason?.meta ?? {})} ${r.reason?.message ?? r.reason}`] : []));
 
   beforeAll(async () => {
     first = connect();
     second = connect();
+    zoned = connect('&options=-c%20TimeZone%3DAmerica/Sao_Paulo');
     activity = [new ProblemActivityService(first), new ProblemActivityService(second)];
     submissions = new ProblemSubmissionsService(first);
     await first.problem.create({
@@ -82,14 +95,27 @@ suite('problem activity against PostgreSQL', () => {
     });
   });
 
+  // Runs whether or not the setup finished: removes the rows of this run and closes every connection.
   afterAll(async () => {
-    const mine = { startsWith: `${RUN}-` };
-    await first.problemSubmission.deleteMany({ where: { userId: mine } });
-    await first.problemProgress.deleteMany({ where: { userId: mine } });
-    await first.problem.delete({ where: { id: PROBLEM_ID } });
-    await first.user.deleteMany({ where: { id: mine } });
-    await first.$disconnect();
-    await second.$disconnect();
+    try {
+      if (!first) return;
+      const mine = { startsWith: `${RUN}-` };
+      // A test that ran out of time may still be writing: the removal is repeated until nothing of the run is left.
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await first.problemSubmission.deleteMany({ where: { problemId: PROBLEM_ID } });
+          await first.problemProgress.deleteMany({ where: { problemId: PROBLEM_ID } });
+          await first.problem.deleteMany({ where: { id: PROBLEM_ID } });
+          await first.user.deleteMany({ where: { id: mine } });
+          break;
+        } catch (err) {
+          if (attempt === 10) throw err;
+          await sleep(500);
+        }
+      }
+    } finally {
+      await Promise.allSettled([first, second, zoned].map((client) => client?.$disconnect()));
+    }
   });
 
   it('the first pulse creates the progress row and adds its seconds', async () => {
@@ -109,7 +135,7 @@ suite('problem activity against PostgreSQL', () => {
 
   it('the first pulse on a row that was only opened adds its seconds and keeps the row', async () => {
     const member = await newMember();
-    await first.problemProgress.create({
+    await db().problemProgress.create({
       data: { id: `${member.sub}-row`, userId: member.sub, problemId: PROBLEM_ID, firstOpenedAt: new Date('2026-12-01T10:00:00Z') },
     });
     await via(0).record(member, SLUG, 45);
@@ -159,7 +185,7 @@ suite('problem activity against PostgreSQL', () => {
   it('the total stops at 24 hours', async () => {
     const member = await newMember();
     await via(0).record(member, SLUG, 1);
-    await first.problemProgress.update({
+    await db().problemProgress.update({
       where: { userId_problemId: { userId: member.sub, problemId: PROBLEM_ID } },
       data: { activeSeconds: ACTIVITY_TOTAL_MAX_SECONDS - 10 },
     });
@@ -179,7 +205,7 @@ suite('problem activity against PostgreSQL', () => {
     await expect(via(0).record({ sub: `${RUN}-nobody`, role: 'MEMBER' } as any, SLUG, 30)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    expect(await first.problemProgress.count({ where: { userId: { in: [member.sub, `${RUN}-nobody`] } } })).toBe(0);
+    expect(await db().problemProgress.count({ where: { userId: { in: [member.sub, `${RUN}-nobody`] } } })).toBe(0);
   });
 
   it('200 pulses sent at once for a new row add one first pulse and no more than the time they took', async () => {
@@ -196,11 +222,23 @@ suite('problem activity against PostgreSQL', () => {
         `claimed=${200 * 60} s, took=${elapsed.toFixed(3)} s, activeSeconds=${row!.activeSeconds}, ` +
         `bound=first pulse 60 + elapsed ${Math.ceil(elapsed)} + slack ${SLACK} = ${bound}`,
     );
-    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
-    expect(await first.problemProgress.count({ where: { userId: member.sub } })).toBe(1);
+    expect(failures(results)).toEqual([]);
+    expect(await db().problemProgress.count({ where: { userId: member.sub } })).toBe(1);
     expect(row!.activeSeconds).toBeGreaterThanOrEqual(ACTIVITY_PULSE_MAX_SECONDS);
     expect(row!.activeSeconds).toBeLessThanOrEqual(bound);
   });
+
+  it('first pulses that arrive together for a row that does not exist all complete, round after round', async () => {
+    const rejected: string[] = [];
+    for (let round = 0; round < 15; round += 1) {
+      const member = await newMember();
+      const results = await Promise.allSettled(Array.from({ length: 24 }, (_, i) => via(i).record(member, SLUG, 60)));
+      rejected.push(...failures(results));
+      expect(await db().problemProgress.count({ where: { userId: member.sub } })).toBe(1);
+      expect((await rowOf(member.sub))!.activeSeconds).toBeLessThanOrEqual(ACTIVITY_PULSE_MAX_SECONDS + SLACK + 1);
+    }
+    expect(rejected).toEqual([]);
+  }, 30_000);
 
   it('200 pulses sent at once from two clients add no more than the time elapsed since the previous pulse', async () => {
     const member = await newMember();
@@ -219,7 +257,7 @@ suite('problem activity against PostgreSQL', () => {
         `claimed=${200 * 30} s, took=${elapsed.toFixed(3)} s, added=${added} s, ` +
         `bound=elapsed 10 + ${Math.ceil(elapsed)} + slack ${SLACK} = ${bound}`,
     );
-    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(failures(results)).toEqual([]);
     expect(added).toBeGreaterThanOrEqual(10);
     expect(added).toBeLessThanOrEqual(bound);
     // The instant the time was counted up to is never ahead of the clock by more than the slack.
@@ -257,10 +295,44 @@ suite('problem activity against PostgreSQL', () => {
     });
   });
 
-  it('a first accepted submission with no activity stores zero seconds', async () => {
+  it('a first accepted submission with no pulse before it stores no time at first solve', async () => {
+    // One with no progress row, one who only opened the problem.
+    const noRow = await newMember();
+    const opened = await newMember();
+    await db().problemProgress.create({ data: { userId: opened.sub, problemId: PROBLEM_ID } });
+    for (const member of [noRow, opened]) {
+      const stored = await accept(member);
+      const row = await rowOf(member.sub);
+      expect(row).toMatchObject({ activeSeconds: 0, activeSecondsAtFirstSolve: null, lastActiveAt: null });
+      expect(row!.firstSolvedAt!.toISOString()).toBe(stored.createdAt);
+      // Pulses that arrive afterwards count as time, and the time at first solve stays unmeasured.
+      await via(0).record(member, SLUG, 40);
+      await accept(member);
+      expect(await rowOf(member.sub)).toMatchObject({ activeSeconds: 40, activeSecondsAtFirstSolve: null });
+    }
+  });
+
+  it('writes the times of a new row in UTC whatever the time zone of the connection', async () => {
+    const client = zoned!;
+    expect(await client.$queryRaw`SHOW TimeZone`).toEqual([{ TimeZone: 'America/Sao_Paulo' }]);
     const member = await newMember();
-    await accept(member);
-    expect(await rowOf(member.sub)).toMatchObject({ activeSeconds: 0, activeSecondsAtFirstSolve: 0 });
+    await new ProblemActivityService(client).record(member, SLUG, 30);
+    const row = (await rowOf(member.sub))!;
+    const times = [row.firstOpenedAt, row.createdAt, row.lastActiveAt!, row.updatedAt].map((t) => t.getTime());
+    // One instant for all four, and it is the present.
+    expect(Math.max(...times) - Math.min(...times)).toBeLessThan(1_000);
+    expect(Math.abs(row.lastActiveAt!.getTime() - Date.now())).toBeLessThan(5_000);
+
+    // The first solve stored over the same connection is written the same way.
+    const stored = await new ProblemSubmissionsService(client).create(member, SLUG, {
+      language: 'python', code: 'def f(x):\n    return x\n', verdict: 'ACCEPTED', passed: 1, total: 1,
+      batteryHash: batteryHash(CASES), failedCase: null, elapsedMs: 3,
+    } as any);
+    const solved = (await rowOf(member.sub))!;
+    expect(solved.activeSecondsAtFirstSolve).toBe(30);
+    expect(solved.firstSolvedAt!.toISOString()).toBe(stored.createdAt);
+    expect(Math.abs(solved.updatedAt.getTime() - Date.now())).toBeLessThan(5_000);
+    expect(Math.abs(solved.firstSolvedAt!.getTime() - Date.now())).toBeLessThan(5_000);
   });
 
   it('a member who solved the problem earlier keeps no time at first solve', async () => {
@@ -273,9 +345,9 @@ suite('problem activity against PostgreSQL', () => {
     const withRow = await newMember();
     const unsynced = await newMember();
     const noRow = await newMember();
-    for (const m of [withRow, unsynced, noRow]) await first.problemSubmission.create({ data: { ...earlier, userId: m.sub } });
-    await first.problemProgress.create({ data: { userId: withRow.sub, problemId: PROBLEM_ID, firstSolvedAt: solvedAt } });
-    await first.problemProgress.create({ data: { userId: unsynced.sub, problemId: PROBLEM_ID } });
+    for (const m of [withRow, unsynced, noRow]) await db().problemSubmission.create({ data: { ...earlier, userId: m.sub } });
+    await db().problemProgress.create({ data: { userId: withRow.sub, problemId: PROBLEM_ID, firstSolvedAt: solvedAt } });
+    await db().problemProgress.create({ data: { userId: unsynced.sub, problemId: PROBLEM_ID } });
 
     for (const m of [withRow, unsynced, noRow]) {
       await via(0).record(m, SLUG, 25);
@@ -292,9 +364,9 @@ suite('problem activity against PostgreSQL', () => {
       ...Array.from({ length: 4 }, () => accept(member)),
       ...Array.from({ length: 16 }, (_, i) => via(i).record(member, SLUG, 15)),
     ]);
-    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(failures(results)).toEqual([]);
     const row = await rowOf(member.sub);
-    const stored = await first.problemSubmission.findMany({ where: { userId: member.sub }, select: { createdAt: true } });
+    const stored = await db().problemSubmission.findMany({ where: { userId: member.sub }, select: { createdAt: true } });
     expect(stored).toHaveLength(4);
     expect(stored.map((s) => s.createdAt.getTime())).toContain(row!.firstSolvedAt!.getTime());
     expect(row!.activeSecondsAtFirstSolve).toBeGreaterThanOrEqual(20);
@@ -322,7 +394,7 @@ suite('problem activity against PostgreSQL', () => {
         controllers: [ProblemsController],
         providers: [
           ProblemsService, ProblemSubmissionsService, ProblemProgressService, ProblemActivityService, UserThrottlerGuard,
-          { provide: PrismaService, useValue: first },
+          { provide: PrismaService, useValue: db() },
           { provide: APP_GUARD, useValue: signedIn },
         ],
       }).compile();

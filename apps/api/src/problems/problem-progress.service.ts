@@ -70,9 +70,10 @@ export async function syncFirstSolved(db: ProgressStore, userId: string, problem
 /**
  * Records the member's first accepted submission on the problem: the row takes
  * the submission's time as its first-solved time and, in the same statement,
- * the active seconds counted so far as its time at first solve. A row that
- * already has a first-solved time is left as it is, so both values are written
- * once. Called with the member's progress row held.
+ * the active seconds counted so far as its time at first solve. A row no pulse
+ * has reached has no measured time, so its time at first solve stays null. A
+ * row that already has a first-solved time is left as it is, so both values
+ * are written once. Called with the member's progress row held.
  */
 export async function recordFirstSolve(
   tx: FirstSolveTransaction,
@@ -83,7 +84,8 @@ export async function recordFirstSolve(
   await tx.$executeRaw`
     UPDATE "ProblemProgress"
     SET "firstSolvedAt" = s."createdAt",
-        "activeSecondsAtFirstSolve" = "ProblemProgress"."activeSeconds",
+        "activeSecondsAtFirstSolve" =
+          CASE WHEN "ProblemProgress"."lastActiveAt" IS NULL THEN NULL ELSE "ProblemProgress"."activeSeconds" END,
         "updatedAt" = (clock_timestamp() AT TIME ZONE 'UTC')
     FROM "ProblemSubmission" s
     WHERE s."id" = ${submissionId}

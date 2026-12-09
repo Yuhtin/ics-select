@@ -38,7 +38,13 @@ export class ProblemActivityService {
    * first pulse of a row has no earlier instant and adds up to 60 seconds.
    *
    * Pulses for the same row run one after the other: each reads the values
-   * the previous one stored.
+   * the previous one stored. A new row gets an id of its own, so first pulses
+   * that arrive together meet only on the member and problem pair, where the
+   * statement turns the later ones into updates.
+   *
+   * Every time the statement writes is the same instant, taken from the
+   * database clock in UTC, so a new row has the same times under any time
+   * zone setting of the connection.
    */
   async record(user: JwtStrategyPayload, slug: string, seconds: number): Promise<void> {
     const claimed = Math.min(seconds, ACTIVITY_PULSE_MAX_SECONDS);
@@ -54,8 +60,10 @@ export class ProblemActivityService {
     let rows: number;
     try {
       rows = await this.prisma.$executeRaw`
-        INSERT INTO "ProblemProgress" AS p ("id", "userId", "problemId", "activeSeconds", "lastActiveAt", "updatedAt")
-        SELECT 'c' || md5(${user.sub}::text || ':' || problem."id"), ${user.sub}::text, problem."id", ${claimed}::int, t.now, t.now
+        INSERT INTO "ProblemProgress" AS p
+          ("id", "userId", "problemId", "activeSeconds", "firstOpenedAt", "lastActiveAt", "createdAt", "updatedAt")
+        SELECT 'c' || replace(gen_random_uuid()::text, '-', ''), ${user.sub}::text, problem."id", ${claimed}::int,
+          t.now, t.now, t.now, t.now
         FROM "Problem" problem, (SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS now) t
         WHERE problem."slug" = ${slug}
         ON CONFLICT ("userId", "problemId") DO UPDATE SET
