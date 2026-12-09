@@ -336,9 +336,34 @@ describe('judge', () => {
     expect(j.cases[1].error).toMatch(/no result/i);
   });
 
+  it('a case stopped by the time limit keeps what it wrote before that', () => {
+    const j = judge(cases(1), [ok(null, { timedOut: true, stdout: 'before the loop\n', stderr: 'e', stdoutTruncated: true })], 'EXACT');
+    expect(j.cases[0]).toMatchObject({
+      status: 'TIME_LIMIT_EXCEEDED', stdout: 'before the loop\n', stderr: 'e', stdoutTruncated: true, error: null,
+    });
+  });
+
   it('carries stdout and elapsed time through', () => {
     const j = judge(cases(1), [ok(1, { stdout: 'hi\n', elapsedMs: 7 })], 'EXACT');
     expect(j.cases[0]).toMatchObject({ stdout: 'hi\n', elapsedMs: 7 });
+  });
+
+  it('carries the error stream, the truncation marks and where the error points', () => {
+    const trace = [{ line: 5, name: 'f' }, { line: 2, name: 'helper' }];
+    const failing = ok(null, {
+      error: 'ValueError: boom (line 2)', stdout: 'a', stderr: 'warn\n', stdoutTruncated: true, stderrTruncated: true,
+      outputUnavailable: true, errorLine: 2, errorTrace: trace,
+    });
+    expect(judge(cases(1), [failing], 'EXACT').cases[0]).toMatchObject({
+      status: 'RUNTIME_ERROR', stdout: 'a', stderr: 'warn\n', stdoutTruncated: true, stderrTruncated: true,
+      outputUnavailable: true, errorLine: 2, errorTrace: trace,
+    });
+  });
+
+  it('a case that wrote nothing and has no error line carries only an empty stdout', () => {
+    const quiet = { stderr: '', stdoutTruncated: false, outputUnavailable: false, errorLine: null, errorTrace: [] };
+    const [passed] = judge(cases(1), [ok(1, quiet)], 'EXACT').cases;
+    expect(passed).toEqual({ index: 0, status: 'PASSED', actual: 1, stdout: '', error: null, elapsedMs: 1 });
   });
 
   it('judges every case with the mode of the problem', () => {

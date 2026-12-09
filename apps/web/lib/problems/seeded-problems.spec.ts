@@ -58,7 +58,8 @@ describe.each(PROBLEMS.map((p) => [p.slug, p] as const))('seeded problem %s', (_
     for (const [index, c] of cases.entries()) {
       expect(isBoundedJson(c.expected, margin), `case ${index + 1}`).toBe(true);
       const message = { type: 'result', id: 1, ok: true, actual: c.expected, error: null, stdout: '', elapsedMs: 1, fatal: false };
-      expect(readSandboxMessage(message), `case ${index + 1}`).toBe(message);
+      // Delivered with its value, as a result that can be judged.
+      expect(readSandboxMessage(message), `case ${index + 1}`).toMatchObject(message);
     }
   });
   const label = (index: number) =>

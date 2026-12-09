@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRequest } from '@ics-select/shared';
 import { PyodideRunner, RunnerUnavailableError, toDriverConstraints } from './pyodide-runner';
-import type { RunMessage, SandboxMessage, TransportFactory } from './sandbox-transport';
+import { CASE_OUTPUT_MAX_LENGTH, judgeCase } from '@ics-select/shared';
+import { readSandboxMessage, type RunMessage, type SandboxMessage, type TransportFactory } from './sandbox-transport';
 
 class FakeTransport {
   posted: RunMessage[] = [];
@@ -69,6 +70,256 @@ describe('PyodideRunner', () => {
       { actual: 2, stdout: '', error: null, timedOut: false, elapsedMs: 2 },
     ]);
     expect(transports[0].disposed).toBe(false); // reused by the next run
+  });
+
+  it('carries what the case wrote and where its error points', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    const trace = [{ line: 4, name: 'f' }, { line: 2, name: 'helper' }];
+    transports[0].answer(null, {
+      ok: false, error: 'ValueError: boom (line 2)', stdout: 'out\n', stderr: 'err\n', stdoutTruncated: true,
+      stderrTruncated: false, line: 2, trace,
+    });
+    await expect(run).resolves.toEqual([
+      {
+        actual: null, stdout: 'out\n', stderr: 'err\n', stdoutTruncated: true, errorLine: 2, errorTrace: trace,
+        error: 'ValueError: boom (line 2)', timedOut: false, elapsedMs: 2,
+      },
+    ]);
+  });
+
+  it('a broken rule carries its line', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(null, { ok: false, violation: 'No division. (line 3)', line: 3, stderr: '', trace: [] });
+    await expect(run).resolves.toEqual([
+      { actual: null, stdout: '', errorLine: 3, error: null, timedOut: false, elapsedMs: 2, violation: 'No division. (line 3)' },
+    ]);
+  });
+
+  it('says that it is loading before run returns, then running once; a later run reports running only', async () => {
+    const { runner, transports } = setup();
+    const phases: string[] = [];
+    const onPhase = (phase: string) => phases.push(phase);
+    const first = runner.run(request([[1], [2]], { onPhase }));
+    // Known as soon as the run is asked for: nothing has been awaited yet.
+    expect(phases).toEqual(['loading']);
+    await settle();
+    expect(phases).toEqual(['loading']);
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    expect(phases).toEqual(['loading', 'running']);
+    transports[0].answer(1);
+    await settle();
+    transports[0].answer(2);
+    await first;
+    // One report per phase, however many cases the run has.
+    expect(phases).toEqual(['loading', 'running']);
+
+    phases.length = 0;
+    const second = runner.run(request([[1]], { onPhase }));
+    expect(phases).toEqual(['running']);
+    await settle();
+    transports[0].answer(1);
+    await second;
+    expect(phases).toEqual(['running']);
+  });
+
+  it('a run that starts after a warm-up finished does not report loading', async () => {
+    const { runner, transports } = setup();
+    runner.prepare();
+    transports[0].emit({ type: 'ready' });
+    const phases: string[] = [];
+    const run = runner.run(request([[1]], { onPhase: (phase) => phases.push(phase) }));
+    expect(phases).toEqual(['running']);
+    await settle();
+    transports[0].answer(1);
+    await run;
+    expect(phases).toEqual(['running']);
+  });
+
+  it('a run that starts while a warm-up is still loading reports loading', async () => {
+    const { runner, transports } = setup();
+    runner.prepare();
+    const phases: string[] = [];
+    const run = runner.run(request([[1]], { onPhase: (phase) => phases.push(phase) }));
+    expect(phases).toEqual(['loading']);
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(1);
+    await run;
+    expect(phases).toEqual(['loading', 'running']);
+  });
+
+  it('reports loading again after a time limit replaced the sandbox, and when loading failed', async () => {
+    const { runner, transports } = setup();
+    const phases: string[] = [];
+    const onPhase = (phase: string) => phases.push(phase);
+    const slow = runner.run(request([[1]], { onPhase }));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(slow).resolves.toMatchObject([{ timedOut: true }]);
+
+    phases.length = 0;
+    const next = runner.run(request([[1]], { onPhase }));
+    await settle();
+    expect(phases).toEqual(['loading']);
+    transports[1].emit({ type: 'init-error', message: 'offline' });
+    await expect(next).rejects.toBeInstanceOf(RunnerUnavailableError);
+
+    // Nothing is kept of the failed load: the next run starts a new sandbox.
+    phases.length = 0;
+    const retry = runner.run(request([[7]], { onPhase }));
+    await settle();
+    expect(transports).toHaveLength(3);
+    transports[2].emit({ type: 'ready' });
+    await settle();
+    transports[2].answer(7);
+    await expect(retry).resolves.toMatchObject([{ actual: 7 }]);
+    expect(phases).toEqual(['loading', 'running']);
+  });
+
+  describe('output reported while a case runs', () => {
+    const started = async () => {
+      const { runner, transports } = setup();
+      const run = runner.run(request([[1], [2]]));
+      await settle();
+      transports[0].emit({ type: 'ready' });
+      await settle();
+      return { run, transport: transports[0], transports };
+    };
+    const output = (id: number, stream: 'stdout' | 'stderr', text: string): SandboxMessage => ({ type: 'output', id, stream, text });
+
+    it('a case stopped by the time limit keeps what it had written, per stream', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'before '));
+      transport.emit(output(1, 'stderr', 'warn\n'));
+      transport.emit(output(1, 'stdout', 'the loop\n'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toEqual([
+        { actual: null, stdout: 'before the loop\n', stderr: 'warn\n', error: null, timedOut: true, elapsedMs: 1_000 },
+      ]);
+    });
+
+    it('a case stopped by the time limit that wrote nothing has an empty output', async () => {
+      const { run } = await started();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toEqual([{ actual: null, stdout: '', error: null, timedOut: true, elapsedMs: 1_000 }]);
+    });
+
+    it('a case that ends on its own reports the output of its result', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'partial'));
+      transport.answer(1, { stdout: 'partial and the rest\n' });
+      await settle();
+      transport.answer(2);
+      await expect(run).resolves.toMatchObject([{ stdout: 'partial and the rest\n' }, { stdout: '' }]);
+    });
+
+    it('output belongs to the case that wrote it', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'first case\n'));
+      transport.answer(1);
+      await settle();
+      // Late or unknown ids are not the running case.
+      transport.emit(output(1, 'stdout', 'late\n'));
+      transport.emit(output(99, 'stdout', 'unknown\n'));
+      transport.emit(output(2, 'stdout', 'second case\n'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toMatchObject([{ stdout: '' }, { stdout: 'second case\n', timedOut: true }]);
+    });
+
+    it('a stream the sandbox reports as full is marked as truncated, whatever its length', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'x\n'));
+      transport.emit({ type: 'output', id: 1, stream: 'stdout', text: '', full: true });
+      transport.emit(output(1, 'stdout', 'not kept\n'));
+      transport.emit({ type: 'output', id: 1, stream: 'stderr', text: 'e\n', full: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toEqual([
+        {
+          actual: null, stdout: 'x\n', stderr: 'e\n', stdoutTruncated: true, stderrTruncated: true,
+          error: null, timedOut: true, elapsedMs: 1_000,
+        },
+      ]);
+    });
+
+    it('a hundred lines reported before a case stops are all kept', async () => {
+      const { run, transport } = await started();
+      const lines = Array.from({ length: 100 }, (_, i) => `${i}\n`);
+      for (const line of lines) transport.emit(output(1, 'stdout', line));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const [execution] = await run;
+      expect(execution).toMatchObject({ timedOut: true, stdout: lines.join('') });
+      expect(execution.stdoutTruncated).toBeUndefined();
+    });
+
+    it('keeps at most what a case keeps of a stream, cut between characters, and marks it', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'a'));
+      for (let i = 0; i < 4; i += 1) transport.emit(output(1, 'stdout', '\u{1F600}'.repeat(5_000)));
+      transport.emit(output(1, 'stdout', 'never kept'));
+      transport.emit(output(1, 'stderr', 'x'.repeat(CASE_OUTPUT_MAX_LENGTH)));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const [execution] = await run;
+      expect(execution.stdout).toBe(`a${'\u{1F600}'.repeat(9_999)}`);
+      expect(execution.stdoutTruncated).toBe(true);
+      // Exactly full is not cut.
+      expect(execution.stderr).toHaveLength(CASE_OUTPUT_MAX_LENGTH);
+      expect(execution.stderrTruncated).toBeUndefined();
+    });
+  });
+
+  describe('a failing result whose description cannot be used', () => {
+    // As the sandbox would post them, read the way the page reads every message.
+    const raw = (extra: Record<string, unknown>) => ({
+      type: 'result', id: 1, ok: false, actual: null, error: 'ValueError: boom', stdout: '', elapsedMs: 1, fatal: false, ...extra,
+    });
+
+    it.each([
+      ['a call with a name of 201 characters', { line: 2, trace: [{ line: 2, name: 'a'.repeat(201) }] }],
+      ['a line of zero', { error: 'SyntaxError: m', line: 0, trace: [] }],
+      ['a negative line', { error: 'SyntaxError: m (line -1)', line: -1 }],
+      ['a line that is text', { error: 'SyntaxError: m (line x)', line: 'x' }],
+      ['a fractional line', { error: 'SyntaxError: m (line 1.5)', line: 1.5 }],
+      ['calls that are not a list', { trace: { line: 1 } }],
+      ['an error stream that is not text', { stderr: null }],
+    ])('%s: the case ends as a Runtime Error with its message, without waiting for the time limit', async (_label, extra) => {
+      const { runner, transports } = setup();
+      const run = runner.run(request([[1]]));
+      await settle();
+      transports[0].emit({ type: 'ready' });
+      await settle();
+      const message = readSandboxMessage(raw(extra));
+      expect(message).not.toBeNull();
+      transports[0].emit(message!);
+      // No timer has to fire for the run to end.
+      const [execution] = await run;
+      expect(execution).toMatchObject({ error: raw(extra).error, timedOut: false, actual: null });
+      expect(execution.aborted).toBeUndefined();
+      expect(judgeCase([0, 1], execution, 'EXACT')).toBe('RUNTIME_ERROR');
+      expect(transports[0].disposed).toBe(false);
+    });
+  });
+
+  it('carries the mark of output that could not be read back', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(42, { outputUnavailable: true });
+    await expect(run).resolves.toEqual([
+      { actual: 42, stdout: '', outputUnavailable: true, error: null, timedOut: false, elapsedMs: 2 },
+    ]);
   });
 
   it('ignores results that do not belong to the pending case', async () => {

@@ -13,8 +13,11 @@ import {
   judge,
   judgeCase,
   toStorableText,
+  type CaseExecution,
   type JsonValue,
   type Judgement,
+  type RunPhase,
+  type RunRequest,
   type SubmissionDetail,
   type SubmissionSummary,
 } from '@ics-select/shared';
@@ -37,11 +40,13 @@ import { useProblemDraft, type DraftStatus } from '../../lib/problems/use-proble
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
+import type { EditorCursor } from './code-editor';
+import { CustomCaseInput, type CustomCaseHandle } from './custom-case-input';
 import { PlanItemOutcomeNote } from './plan-item-link';
 import { ProblemSolution } from './problem-solution';
 import { ProblemStatement } from './problem-statement';
 import { ProblemTime } from './problem-time';
-import { RunResults } from './run-results';
+import { RunResults, type CustomCaseResult } from './run-results';
 import { SubmissionHistory } from './submission-history';
 import { SubmissionResult, type SubmissionResultData } from './submission-result';
 
@@ -75,7 +80,7 @@ type Case = { args: JsonValue[]; expected: JsonValue };
 
 /** What the Results section shows. */
 type ResultView =
-  | { kind: 'run'; judgement: Judgement }
+  | { kind: 'run'; judgement: Judgement; custom: CustomCaseResult | null }
   // `unsaved` says why a judged result was not saved; null when it was.
   | { kind: 'submission'; submission: SubmissionResultData; unsaved: string | null; fromHistory: boolean };
 
@@ -108,8 +113,14 @@ function unsubmittable(source: string): string | null {
 }
 
 const NO_RESULT = 'The run ended before your code produced a result. Try again.';
+const CUSTOM_CASE_FAILED = 'The custom case could not be run.';
+const RUN_BLOCKED = 'Nothing was run: the custom case has a value that cannot be used. Correct it or remove the case, then run again.';
 
 const IDLE_HINT = 'Run your code against the examples, or submit it to check every case.';
+// The interpreter is downloaded and started by the first run that needs it.
+const LOADING_PYTHON = 'Loading Python…';
+const LOADING_HINT = 'Loading Python… The first run downloads the Python runtime; the next ones start right away.';
+const LOAD_FAILED_NAME = 'RunnerUnavailableError';
 const ACTIVITY_HINT: Record<Activity, string> = {
   run: 'Running your code against the examples…',
   submit: 'Running your code against every case…',
@@ -205,11 +216,19 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const [editorFocus, setEditorFocus] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [view, setView] = useState<ResultView | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
+  // `retry` names the action to offer again when the interpreter could not be loaded.
+  const [runError, setRunError] = useState<{ message: string; retry: 'run' | 'submit' | null } | null>(null);
+  // Whether the run in flight is waiting for the interpreter or executing cases.
+  const [phase, setPhase] = useState<RunPhase | null>(null);
+  const customCase = useRef<CustomCaseHandle>(null);
+  const [cursor, setCursor] = useState<EditorCursor | null>(null);
+  const goToLine = (line: number) => setCursor((c) => ({ line, request: (c?.request ?? 0) + 1 }));
   const [openId, setOpenId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   // Why the last Submit did not start; cleared by the next action.
   const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
+  // Whether the last Run did not start because of the custom case; cleared by the next action.
+  const [runBlocked, setRunBlocked] = useState(false);
   // A past submission waiting for the member to confirm replacing the editor's code.
   const [pendingOpen, setPendingOpen] = useState<SubmissionSummary | null>(null);
   // Code that already exists in the history: the last one submitted or opened.
@@ -247,12 +266,15 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   }, [hasEditor]);
 
   /**
-   * Executes `source` against `cases` in order, stopping at the first one that
-   * does not pass. Throws when a case ended without a result of the member's
-   * code (the runner stopped, or the value could not be read): such a run has
-   * no verdict.
+   * Calls the member's function in `source` once per entry of `cases`. Throws
+   * when a case ended without a result of the member's code (the runner
+   * stopped, or the value could not be read).
    */
-  const execute = async (source: string, cases: Case[]): Promise<Judgement> => {
+  const runCases = async (
+    source: string,
+    cases: RunRequest['cases'],
+    stopWhen?: RunRequest['stopWhen'],
+  ): Promise<CaseExecution[]> => {
     // A run that was still preparing when the editor went away does not start.
     if (!readHasEditor()) throw new Error(NO_EDITOR);
     const executions = await getCodeRunner().run({
@@ -263,35 +285,73 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         params: problem.params,
         ...(problem.constraints && { constraints: problem.constraints }),
       },
-      cases: cases.map((c) => ({ args: c.args })),
-      // Nothing runs past the first case that does not pass.
-      stopWhen: (execution, index) => judgeCase(cases[index].expected, execution, problem.comparison) !== 'PASSED',
+      cases,
+      ...(stopWhen && { stopWhen }),
+      onPhase: setPhase,
     });
     const aborted = findAborted(executions);
     if (aborted) throw new Error(aborted.error ?? NO_RESULT);
+    return executions;
+  };
+
+  /**
+   * Executes `source` against `cases` in order, stopping at the first one that
+   * does not pass. Throws when a case ended without a result of the member's
+   * code: such a run has no verdict.
+   */
+  const execute = async (source: string, cases: Case[]): Promise<Judgement> => {
+    const executions = await runCases(
+      source,
+      cases.map((c) => ({ args: c.args })),
+      // Nothing runs past the first case that does not pass.
+      (execution, index) => judgeCase(cases[index].expected, execution, problem.comparison) !== 'PASSED',
+    );
     const judgement = judge(cases, executions, problem.comparison);
     // A failing case the runner never reported is not a result either.
     if (judgement.failedIndex !== null && judgement.failedIndex >= executions.length) throw new Error(NO_RESULT);
     return judgement;
   };
 
-  const fail = (err: unknown, fallback: string) => {
+  const fail = (err: unknown, fallback: string, action: 'run' | 'submit') => {
     setView(null);
-    setRunError(err instanceof Error ? err.message : fallback);
+    const isError = err instanceof Error;
+    setRunError({ message: isError ? err.message : fallback, retry: isError && err.name === LOAD_FAILED_NAME ? action : null });
   };
 
   const run = async () => {
     if (busy) return;
-    setActivity('run');
+    // An invalid custom case is reported beside its fields, and nothing runs.
+    const own = customCase.current?.read() ?? { kind: 'off' };
     setSubmitBlocked(null);
     setRunError(null);
+    setRunBlocked(own.kind === 'invalid');
+    if (own.kind === 'invalid') {
+      // What the panel showed came from an earlier run, not from this one.
+      setView(null);
+      return;
+    }
+    setActivity('run');
     try {
       // Run judges the example cases only and stores nothing.
-      setView({ kind: 'run', judgement: await execute(code.current, problem.examples) });
+      const judgement = await execute(code.current, problem.examples);
+      // The member's own case runs after the examples, whatever their result. It has no expected output.
+      let custom: CustomCaseResult | null = null;
+      if (own.kind === 'ready') {
+        try {
+          const [execution] = await runCases(code.current, [{ args: own.args }]);
+          if (!execution) throw new Error(NO_RESULT);
+          custom = { args: own.args, execution };
+        } catch (err) {
+          // The examples keep their results; the case reports why it has none.
+          custom = { args: own.args, failure: err instanceof Error ? err.message : CUSTOM_CASE_FAILED };
+        }
+      }
+      setView({ kind: 'run', judgement, custom });
     } catch (err) {
-      fail(err, 'Could not run your code.');
+      fail(err, 'Could not run your code.', 'run');
     } finally {
       setActivity(null);
+      setPhase(null);
     }
   };
 
@@ -345,6 +405,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     // Code that cannot be stored is not run: its result would have nowhere to go.
     const blocked = unsubmittable(code.current);
     setSubmitBlocked(blocked);
+    setRunBlocked(false);
     if (blocked) return;
     setActivity('submit');
     setRunError(null);
@@ -354,9 +415,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       await activeTime.flush();
       await judgeAndStore(code.current, false);
     } catch (err) {
-      fail(err, 'Could not submit your code.');
+      fail(err, 'Could not submit your code.', 'submit');
     } finally {
       setActivity(null);
+      setPhase(null);
     }
   };
 
@@ -425,6 +487,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     if (busy) return;
     setActivity('open');
     setSubmitBlocked(null);
+    setRunBlocked(false);
     setOpenError(null);
     try {
       const submission = await fetchStored(summary.id);
@@ -571,7 +634,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   ) : (
                     <Play aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
                   )}
-                  {activity === 'run' ? 'Running…' : 'Run'}
+                  {activity !== 'run' ? 'Run' : phase === 'loading' ? LOADING_PYTHON : 'Running…'}
                 </Button>
                 <Button size="sm" onClick={submit} disabled={busy} aria-busy={activity === 'submit'} className="min-h-9">
                   {activity === 'submit' ? (
@@ -579,7 +642,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   ) : (
                     <Send aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
                   )}
-                  {activity === 'submit' ? 'Submitting…' : 'Submit'}
+                  {activity !== 'submit' ? 'Submit' : phase === 'loading' ? LOADING_PYTHON : 'Submitting…'}
                 </Button>
               </div>
             </div>
@@ -602,6 +665,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             <CodeEditor
               key={editorDoc.revision}
               initialValue={editorDoc.code}
+              cursor={cursor}
               onChange={(value) => {
                 code.current = value;
                 setModified(value !== problem.starterCode);
@@ -610,6 +674,14 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             />
           </section>
 
+          <CustomCaseInput
+            key={memberId}
+            ref={customCase}
+            scope={{ memberId, slug: problem.slug, language: problem.language }}
+            params={problem.params}
+            example={problem.examples[0]?.args}
+          />
+
           <section aria-label="Results" aria-live="polite" className="space-y-4">
             <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Results</h2>
             {submitBlocked && (
@@ -617,12 +689,31 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                 {submitBlocked}
               </p>
             )}
-            {runError ? (
-              <p role="alert" className={`${ALERT} border-l-danger`}>
-                {runError}
+            {runBlocked && (
+              <p role="alert" data-testid="run-blocked" className={`${ALERT} border-l-warn`}>
+                {RUN_BLOCKED}
               </p>
+            )}
+            {runError ? (
+              <div role="alert" data-testid="run-error" className={`${ALERT} border-l-danger`}>
+                <p>{runError.message}</p>
+                {runError.retry && (
+                  <>
+                    <p className="mt-2">Nothing was run. Check your connection and try again.</p>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mt-4"
+                      disabled={busy}
+                      onClick={runError.retry === 'submit' ? submit : run}
+                    >
+                      Try again
+                    </Button>
+                  </>
+                )}
+              </div>
             ) : view?.kind === 'run' ? (
-              <RunResults problem={problem} judgement={view.judgement} />
+              <RunResults problem={problem} judgement={view.judgement} custom={view.custom} onGoToLine={goToLine} />
             ) : view?.kind === 'submission' ? (
               <>
                 {view.fromHistory && (
@@ -636,8 +727,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   </p>
                 )}
               </>
-            ) : (
-              <p className="font-sans text-sm text-fg-mute">{activity ? ACTIVITY_HINT[activity] : IDLE_HINT}</p>
+            ) : runBlocked ? null : (
+              <p className="font-sans text-sm text-fg-mute">
+                {!activity ? IDLE_HINT : phase === 'loading' ? LOADING_HINT : ACTIVITY_HINT[activity]}
+              </p>
             )}
           </section>
           </>

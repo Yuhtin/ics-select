@@ -69,15 +69,23 @@ const indentOrInsert: Command = (view) => {
 
 const editorKeymap = keymap.of([{ key: 'Tab', run: indentOrInsert, shift: indentLess }]);
 
+/** A line to put the cursor on. A new `request` asks again, for the same line or another. */
+export type EditorCursor = { line: number; request: number };
+
 interface CodeEditorProps {
   initialValue: string;
   onChange: (value: string) => void;
   ariaLabel?: string;
+  /** Moves the cursor to a line, counted from 1, and focuses the editor. */
+  cursor?: EditorCursor | null;
 }
 
 /** CodeMirror 6 editor for Python. Uncontrolled: `initialValue` is read once. */
-export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code editor' }: CodeEditorProps) {
+export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code editor', cursor = null }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView | null>(null);
+  // A request made before this editor existed was for another document.
+  const handledRequest = useRef(cursor?.request ?? null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const initial = useRef(initialValue);
@@ -101,8 +109,22 @@ export default function CodeEditor({ initialValue, onChange, ariaLabel = 'Code e
         }),
       ],
     });
-    return () => view.destroy();
+    editor.current = view;
+    return () => {
+      editor.current = null;
+      view.destroy();
+    };
   }, [ariaLabel, hintId]);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (!view || !cursor || cursor.request === handledRequest.current) return;
+    handledRequest.current = cursor.request;
+    // The code may have changed since the line was reported: stay inside the document.
+    const line = view.state.doc.line(Math.min(Math.max(cursor.line, 1), view.state.doc.lines));
+    view.dispatch({ selection: { anchor: line.from }, scrollIntoView: true });
+    view.focus();
+  }, [cursor]);
 
   return (
     <div className="group">

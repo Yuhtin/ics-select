@@ -41,6 +41,11 @@ export type ProblemLanguage = (typeof PROBLEM_LANGUAGES)[number];
 // code that never finishes, not to tell complexity classes apart.
 export const CASE_TIME_LIMIT_MS = 10_000;
 
+// Most UTF-16 code units a case keeps of each output stream. The runner
+// stops keeping text past it, cutting between characters, and marks the
+// stream as truncated.
+export const CASE_OUTPUT_MAX_LENGTH = 20_000;
+
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export interface ProblemParam {
@@ -111,10 +116,34 @@ export interface ProblemSignature {
   constraints?: ProblemConstraints | null;
 }
 
-/** Result of executing one case. `actual` is the function's return value. */
-export interface CaseExecution {
-  actual: JsonValue;
+/** A call in the member's code that an error passed through. */
+export interface TraceFrame {
+  /** Line in the member's code, counted from 1 as the editor does. */
+  line: number;
+  /** Name of the function, or `<module>` outside any function. */
+  name: string;
+}
+
+/** What a case wrote and where its error points, besides its result. */
+export interface CaseOutput {
+  /** What the code wrote to the standard output. */
   stdout: string;
+  /** What the code wrote to the standard error stream. */
+  stderr?: string;
+  /** Whether a stream was cut at CASE_OUTPUT_MAX_LENGTH. */
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  /** True when what the case wrote could not be read back; both streams are then empty. */
+  outputUnavailable?: boolean;
+  /** Line of the member's code the error or the broken rule points at. */
+  errorLine?: number | null;
+  /** The calls in the member's code that led to the error, outermost first. */
+  errorTrace?: TraceFrame[];
+}
+
+/** Result of executing one case. `actual` is the function's return value. */
+export interface CaseExecution extends CaseOutput {
+  actual: JsonValue;
   error: string | null;
   timedOut: boolean;
   elapsedMs: number;
@@ -144,7 +173,15 @@ export interface RunRequest {
    * are not executed. Callers pass a predicate built on `judgeCase`.
    */
   stopWhen?: (execution: CaseExecution, index: number) => boolean;
+  /**
+   * Called when the run starts waiting for the language runtime (`loading`)
+   * and when it starts executing cases (`running`). A runner whose runtime is
+   * already up reports `running` only.
+   */
+  onPhase?: (phase: RunPhase) => void;
 }
+
+export type RunPhase = 'loading' | 'running';
 
 /**
  * Executes code against cases, in order. Returns one CaseExecution per case
@@ -161,11 +198,10 @@ export interface CodeRunner {
 
 export type CaseStatus = 'PASSED' | Exclude<Verdict, 'ACCEPTED'> | 'NOT_RUN';
 
-export interface CaseJudgement {
+export interface CaseJudgement extends CaseOutput {
   index: number;
   status: CaseStatus;
   actual: JsonValue;
-  stdout: string;
   /** Interpreter message, or the broken rule's message when CONSTRAINT_VIOLATED. */
   error: string | null;
   elapsedMs: number;
@@ -261,6 +297,19 @@ function caseMessage(status: CaseStatus, ex: CaseExecution | undefined): string 
   return status === 'CONSTRAINT_VIOLATED' ? (ex.violation ?? null) : ex.error;
 }
 
+/** The output fields of an execution, leaving out the ones it does not carry. */
+export function caseOutput(ex: CaseOutput | undefined): CaseOutput {
+  return {
+    stdout: ex?.stdout ?? '',
+    ...(ex?.stderr && { stderr: ex.stderr }),
+    ...(ex?.stdoutTruncated && { stdoutTruncated: true }),
+    ...(ex?.stderrTruncated && { stderrTruncated: true }),
+    ...(ex?.outputUnavailable && { outputUnavailable: true }),
+    ...(typeof ex?.errorLine === 'number' && { errorLine: ex.errorLine }),
+    ...(ex?.errorTrace?.length && { errorTrace: ex.errorTrace }),
+  };
+}
+
 const NOT_RUN = (index: number): CaseJudgement => ({
   index, status: 'NOT_RUN', actual: null, stdout: '', error: null, elapsedMs: 0,
 });
@@ -295,7 +344,7 @@ export function judge(
       index,
       status,
       actual: ex?.actual ?? null,
-      stdout: ex?.stdout ?? '',
+      ...caseOutput(ex),
       error: caseMessage(status, ex),
       elapsedMs: ex?.elapsedMs ?? 0,
     });

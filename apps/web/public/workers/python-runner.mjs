@@ -9,14 +9,24 @@
 //   in : { id, code, functionName, args, constraints }
 //   out: { type: 'ready' }
 //        { type: 'init-error', message }
-//        { type: 'result', id, ok, actual, error, violation, stdout, elapsedMs, fatal }
+//        { type: 'output', id, stream, text, full }   what the running case wrote since the
+//          last one; full says the stream keeps no more text
+//        { type: 'result', id, ok, actual, error, violation, stdout, stderr,
+//          stdoutTruncated, stderrTruncated, outputUnavailable, line, trace, elapsedMs, fatal }
 
 import { PYODIDE_INDEX_URL } from '../pyodide/index.mjs';
 import { installDriver } from './python-driver.mjs';
 
+// The case being executed: what it writes is reported under its id.
+let runningId = null;
+
 const runCase = (async () => {
   const { loadPyodide } = await import(`${PYODIDE_INDEX_URL}pyodide.mjs`);
-  return installDriver(await loadPyodide({ indexURL: PYODIDE_INDEX_URL }));
+  return installDriver(await loadPyodide({ indexURL: PYODIDE_INDEX_URL }), {
+    onOutput: (stream, text, full) => {
+      if (runningId !== null) self.postMessage({ type: 'output', id: runningId, stream, text, full: full === true });
+    },
+  });
 })();
 
 runCase.then(
@@ -33,10 +43,13 @@ self.onmessage = async (event) => {
     return; // init-error was already reported
   }
   const started = performance.now();
+  runningId = id;
   try {
     const outcome = run(code, functionName, args, constraints ?? null);
+    runningId = null;
     self.postMessage({ type: 'result', id, ...outcome, elapsedMs: performance.now() - started, fatal: false });
   } catch (err) {
+    runningId = null;
     // The interpreter itself failed (not a Python exception). The page
     // replaces the sandbox before the next run.
     self.postMessage({

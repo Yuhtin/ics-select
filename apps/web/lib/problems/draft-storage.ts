@@ -43,11 +43,20 @@ export const DRAFT_SAVE_DELAY_MS = 400;
 // written before it existed have none and count as current.
 type Entry = { code: string; at: number; starter?: string };
 
-const memberPrefix = (memberId: string) => `${DRAFT_KEY_PREFIX}${encodeURIComponent(memberId)}:`;
+/** Custom cases are kept beside the drafts, under the same scope: see custom-case.ts. */
+export const CUSTOM_CASE_KEY_PREFIX = 'ics:problem-custom-case:v1:';
+// Everything this feature keeps for a member in the browser.
+const MEMBER_KEY_PREFIXES = [DRAFT_KEY_PREFIX, CUSTOM_CASE_KEY_PREFIX];
 
-// Each part is encoded, so a separator inside an id cannot make two scopes share a key.
-export function draftKey({ memberId, slug, language }: DraftScope): string {
-  return `${memberPrefix(memberId)}${encodeURIComponent(slug)}:${encodeURIComponent(language)}`;
+const memberPrefix = (prefix: string, memberId: string) => `${prefix}${encodeURIComponent(memberId)}:`;
+
+/** The key of a scope under a prefix. Each part is encoded, so a separator inside an id cannot make two scopes share a key. */
+export function scopedKey(prefix: string, { memberId, slug, language }: DraftScope): string {
+  return `${memberPrefix(prefix, memberId)}${encodeURIComponent(slug)}:${encodeURIComponent(language)}`;
+}
+
+export function draftKey(scope: DraftScope): string {
+  return scopedKey(DRAFT_KEY_PREFIX, scope);
 }
 
 /** A short fingerprint of a starter code (32-bit FNV-1a), stored with each draft. */
@@ -81,7 +90,8 @@ function parse(raw: string | null): Entry | null {
   }
 }
 
-function draftKeys(storage: DraftStorage, prefix = DRAFT_KEY_PREFIX): string[] {
+/** The stored keys that start with `prefix`. */
+export function draftKeys(storage: DraftStorage, prefix = DRAFT_KEY_PREFIX): string[] {
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
@@ -243,11 +253,13 @@ export function clearDraft(storage: DraftStorage | null, scope: DraftScope | nul
   }
 }
 
-/** Removes every draft of one member. */
+/** Removes every draft and custom case of one member. */
 export function clearMemberDrafts(storage: DraftStorage | null, memberId: string): void {
   if (!storage) return;
   try {
-    for (const key of draftKeys(storage, memberPrefix(memberId))) storage.removeItem(key);
+    for (const prefix of MEMBER_KEY_PREFIXES) {
+      for (const key of draftKeys(storage, memberPrefix(prefix, memberId))) storage.removeItem(key);
+    }
   } catch {
     // Nothing to remove from a storage that cannot be reached.
   }
@@ -257,8 +269,9 @@ export function clearMemberDrafts(storage: DraftStorage | null, memberId: string
 const pendingSavers = new Set<{ memberId: string | null; cancel: () => void }>();
 
 /**
- * Removes every draft of one member and drops the edits of theirs that are
- * still waiting to be written, so none of them is stored afterwards.
+ * Removes every draft and custom case of one member and drops the edits of
+ * theirs that are still waiting to be written, so none of them is stored
+ * afterwards.
  */
 export function discardMemberDrafts(storage: DraftStorage | null, memberId: string): void {
   for (const saver of [...pendingSavers]) {

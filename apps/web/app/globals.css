@@ -190,6 +190,12 @@ body {
   font-feature-settings: 'zero', 'ss02';
 }
 
+/* Text a program wrote, or code: every character renders as typed, so `->`, `!=` and `<=` stay separate. */
+.code-text {
+  font-variant-ligatures: none;
+  font-feature-settings: 'zero', 'ss02', 'liga' 0, 'calt' 0;
+}
+
 /* ============================================================
    Landing page helpers — scoped utilities for the public landing.
    Kept here instead of inline styles so the landing stays readable
