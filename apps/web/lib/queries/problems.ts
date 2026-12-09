@@ -46,6 +46,7 @@ export const problemKeys = {
   battery: (slug: string) => ['problems', slug, 'cases'] as const,
   submissions: (slug: string) => ['problems', slug, 'submissions'] as const,
   submission: (slug: string, id: string) => ['problems', slug, 'submissions', id] as const,
+  progress: (slug: string) => ['problems', slug, 'progress'] as const,
 };
 
 /** Every case Submit runs: the examples followed by the rest of the battery. */
@@ -68,4 +69,34 @@ export function useSubmissions(slug: string) {
     queryFn: () => apiFetch<SubmissionSummary[]>(`${path(slug)}/submissions`),
     enabled: !!slug,
   });
+}
+
+/** The signed-in member's own progress on a problem. */
+export type ProblemProgressDto = {
+  firstOpenedAt: string;
+  /** When the official solution was opened before the problem was solved; null if it never was. */
+  solutionViewedAt: string | null;
+  /** When the first accepted submission was stored; null if there is none. */
+  firstSolvedAt: string | null;
+};
+
+export type ProblemSolutionDto = { code: string; explanation: string; progress: ProblemProgressDto };
+
+/**
+ * Tells the API the member opened the problem and reads their progress on it.
+ * The first open is stored once; later calls only read.
+ */
+export function useProblemProgress(slug: string) {
+  return useQuery({
+    queryKey: problemKeys.progress(slug),
+    queryFn: () => apiFetch<ProblemProgressDto>(`${path(slug)}/progress`, { method: 'POST' }),
+    enabled: !!slug,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** The official solution. For a member who has not solved the problem, the API records this view. */
+export function fetchProblemSolution(slug: string) {
+  return apiFetch<ProblemSolutionDto>(`${path(slug)}/solution`, { method: 'POST' });
 }

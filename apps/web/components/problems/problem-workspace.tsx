@@ -22,14 +22,17 @@ import {
   fetchProblemBattery,
   fetchSubmission,
   problemKeys,
+  useProblemProgress,
   useSubmissions,
   type ProblemDto,
+  type ProblemProgressDto,
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
+import { ProblemSolution } from './problem-solution';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
 import { SubmissionHistory } from './submission-history';
@@ -97,6 +100,13 @@ const ACTIVITY_HINT: Record<Activity, string> = {
   open: 'Opening the submission…',
 };
 
+/** How the problem was solved, for the history's heading; null while it is not solved. */
+function solvedLabel(progress: ProblemProgressDto | undefined): string | null {
+  if (!progress?.firstSolvedAt) return null;
+  // A view is only ever recorded before the first accepted submission.
+  return progress.solutionViewedAt ? 'Solved after viewing the solution' : 'Solved';
+}
+
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
@@ -117,6 +127,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const recorded = useRef<string | null>(null);
   const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
+  // Loading the page records the member's first open of the problem.
+  const progress = useProblemProgress(problem.slug);
   const busy = activity !== null;
 
   useEffect(() => {
@@ -201,6 +213,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       setOpenId(stored.id);
       setView({ kind: 'submission', submission: stored, unsaved: null, fromHistory: false });
       await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
+      // The first accepted submission sets the first-solved time.
+      if (stored.verdict === 'ACCEPTED' && !progress.data?.firstSolvedAt) {
+        await queryClient.invalidateQueries({ queryKey: problemKeys.progress(problem.slug), exact: true });
+      }
     } catch (err) {
       const apiError = err instanceof ApiErrorResponse ? err : null;
       if (!retried && apiError?.apiError?.code === BATTERY_MISMATCH_CODE) {
@@ -307,7 +323,10 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
-        <ProblemStatement problem={problem} />
+        <div className="min-w-0 space-y-8">
+          <ProblemStatement problem={problem} />
+          <ProblemSolution slug={problem.slug} progress={progress.data} />
+        </div>
 
         <div className="min-w-0 space-y-6">
           <section aria-label="Editor" className="overflow-hidden rounded-card border border-border-token bg-surface">
@@ -387,6 +406,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
             disabled={busy}
             onOpen={openSubmission}
             openError={openError}
+            solved={solvedLabel(progress.data)}
           />
         </div>
       </div>
