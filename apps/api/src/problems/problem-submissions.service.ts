@@ -1,13 +1,16 @@
 import {
   BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   UnauthorizedException,
-  ForbiddenException,
 } from '@nestjs/common';
 import {
   BATTERY_MISMATCH_CODE,
   describeFailedCase,
+  type BatteryCase,
   type JsonValue,
   type ProblemLanguage,
   type StoredFailedCase,
@@ -17,13 +20,27 @@ import {
 } from '@ics-select/shared';
 import type { JwtStrategyPayload } from '../auth/strategies/jwt.strategy.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
+import { RATE_LIMITED_CODE } from '../common/throttle/user-throttler.guard.js';
+import { batteryHash } from './battery-hash.js';
 
 export interface ProblemBatteryDto {
+  /** Fingerprint of these cases; a Submit sends it back with its result. */
+  hash: string;
   cases: { args: JsonValue[]; expected: JsonValue }[];
 }
 
 /** How many submissions a history request returns at most. */
 export const SUBMISSION_HISTORY_LIMIT = 100;
+
+/** Submissions a member can store in any 24 hours, across all problems. */
+export const SUBMISSION_DAILY_LIMIT = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const CASE_SELECT = { order: true, args: true, expected: true };
+const ORDERED_CASES = { orderBy: { order: 'asc' as const }, select: CASE_SELECT };
+
+const toBattery = (rows: { order: number; args: unknown; expected: unknown }[]): BatteryCase[] =>
+  rows.map((c) => ({ order: c.order, args: c.args as JsonValue[], expected: c.expected as JsonValue }));
 
 const SUMMARY_SELECT = {
   id: true,
@@ -41,6 +58,7 @@ const DETAIL_SELECT = {
   problemId: true,
   code: true,
   failedCase: true,
+  batteryHash: true,
   evaluatedBy: true,
   verified: true,
 };
@@ -58,6 +76,7 @@ type DetailRow = SummaryRow & {
   problemId: string;
   code: string;
   failedCase: unknown;
+  batteryHash: string | null;
   evaluatedBy: SubmissionDetail['evaluatedBy'];
   verified: boolean;
 };
@@ -90,33 +109,47 @@ export class ProblemSubmissionsService {
 
   /** Every case of the problem, examples first, in the order Submit runs them. */
   async getBattery(slug: string): Promise<ProblemBatteryDto> {
-    const problem = await this.prisma.problem.findUnique({
-      where: { slug },
-      select: { testCases: { orderBy: { order: 'asc' }, select: { args: true, expected: true } } },
-    });
+    const problem = await this.prisma.problem.findUnique({ where: { slug }, select: { testCases: ORDERED_CASES } });
     if (!problem) throw new NotFoundException('problem not found');
-    return {
-      cases: problem.testCases.map((c) => ({ args: c.args as JsonValue[], expected: c.expected as JsonValue })),
-    };
+    const battery = toBattery(problem.testCases);
+    return { hash: batteryHash(battery), cases: battery.map(({ args, expected }) => ({ args, expected })) };
   }
 
   async create(user: JwtStrategyPayload, slug: string, input: SubmissionInput): Promise<SubmissionDetail> {
     const problem = await this.prisma.problem.findUnique({
       where: { slug },
-      select: { id: true, _count: { select: { testCases: true } } },
+      select: { id: true, testCases: ORDERED_CASES },
     });
     if (!problem) throw new NotFoundException('problem not found');
 
-    const total = problem._count.testCases;
-    if (input.total !== total) {
+    const battery = toBattery(problem.testCases);
+    const hash = batteryHash(battery);
+    const total = battery.length;
+    if (input.batteryHash !== hash || input.total !== total) {
       // The client ran a battery that is not the current one; it reloads the cases and runs again.
       throw new BadRequestException({
         error: {
           code: BATTERY_MISMATCH_CODE,
-          message: `invalid body — total: expected ${total} cases for this problem`,
+          message: 'invalid body — batteryHash: the cases of this problem have changed',
           details: { total },
         },
       });
+    }
+
+    // Counted in the database, so the limit is the same on every instance and after a restart.
+    const storedToday = await this.prisma.problemSubmission.count({
+      where: { userId: user.sub, createdAt: { gte: new Date(Date.now() - DAY_MS) } },
+    });
+    if (storedToday >= SUBMISSION_DAILY_LIMIT) {
+      throw new HttpException(
+        {
+          error: {
+            code: RATE_LIMITED_CODE,
+            message: `You have reached the limit of ${SUBMISSION_DAILY_LIMIT} submissions in 24 hours. Try again later.`,
+          },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     let row: DetailRow;
@@ -132,6 +165,7 @@ export class ProblemSubmissionsService {
           totalCases: input.total,
           // Only the position and what the code produced; the case itself stays in the battery.
           failedCase: input.failedCase ?? undefined,
+          batteryHash: hash,
           elapsedMs: input.elapsedMs,
           evaluatedBy: 'BROWSER',
           verified: false,
@@ -142,7 +176,7 @@ export class ProblemSubmissionsService {
       if (isMissingUser(err)) throw new UnauthorizedException('account not found');
       throw err;
     }
-    return this.toDetail(row);
+    return this.toDetail(row, battery);
   }
 
   /** A member's submissions for the problem, newest first. Members list their own; an admin may name a member. */
@@ -173,26 +207,23 @@ export class ProblemSubmissionsService {
     return this.toDetail(row);
   }
 
-  private async toDetail(r: DetailRow): Promise<SubmissionDetail> {
+  /**
+   * The failing case's input and expected output come from the current
+   * battery, by position, only while its fingerprint is the one stored with
+   * the submission. Otherwise they are reported as changed.
+   */
+  private async toDetail(r: DetailRow, current?: BatteryCase[]): Promise<SubmissionDetail> {
     const stored = (r.failedCase ?? null) as StoredFailedCase | null;
-    return {
-      ...toSummary(r),
-      code: r.code,
-      failedCase: stored && describeFailedCase(stored, await this.caseAt(r.problemId, stored.index)),
-      evaluatedBy: r.evaluatedBy,
-      verified: r.verified,
-    };
+    let failedCase: SubmissionDetail['failedCase'] = null;
+    if (stored) {
+      const battery = current ?? (await this.batteryOf(r.problemId));
+      const same = r.batteryHash !== null && r.batteryHash === batteryHash(battery);
+      failedCase = describeFailedCase(stored, same ? battery[stored.index] : null);
+    }
+    return { ...toSummary(r), code: r.code, failedCase, evaluatedBy: r.evaluatedBy, verified: r.verified };
   }
 
-  /** The battery case at a position, counted in the order Submit runs them. */
-  private async caseAt(problemId: string, index: number) {
-    const [found] = await this.prisma.problemTestCase.findMany({
-      where: { problemId },
-      orderBy: { order: 'asc' },
-      skip: index,
-      take: 1,
-      select: { args: true, expected: true },
-    });
-    return found ? { args: found.args as JsonValue[], expected: found.expected as JsonValue } : null;
+  private async batteryOf(problemId: string): Promise<BatteryCase[]> {
+    return toBattery(await this.prisma.problemTestCase.findMany({ where: { problemId }, ...ORDERED_CASES }));
   }
 }

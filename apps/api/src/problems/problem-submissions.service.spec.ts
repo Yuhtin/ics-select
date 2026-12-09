@@ -1,27 +1,41 @@
-import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { BATTERY_MISMATCH_CODE, SUBMISSION_CASE_DISPLAY_BOUNDS } from '@ics-select/shared';
-import { ProblemSubmissionsService, SUBMISSION_HISTORY_LIMIT } from './problem-submissions.service';
+import { BATTERY_HASH_PATTERN, BATTERY_MISMATCH_CODE, SUBMISSION_CASE_DISPLAY_BOUNDS } from '@ics-select/shared';
+import { batteryHash } from './battery-hash';
+import {
+  ProblemSubmissionsService,
+  SUBMISSION_DAILY_LIMIT,
+  SUBMISSION_HISTORY_LIMIT,
+} from './problem-submissions.service';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { RATE_LIMITED_CODE } from '../common/throttle/user-throttler.guard';
 
 const NOW = new Date('2026-12-09T15:00:00Z');
 const member = { sub: 'm1', role: 'MEMBER' } as any;
 const other = { sub: 'm2', role: 'MEMBER' } as any;
 const admin = { sub: 'a1', role: 'ADMIN' } as any;
 
-const CASES = [
-  { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
-  { args: [[3, 2, 4], 6], expected: [1, 2] },
-  { args: [[3, 3], 6], expected: [0, 1] },
-];
+// Rows as the database returns them; `order` need not be contiguous.
+const C0 = { order: 0, args: [[2, 7, 11, 15], 9], expected: [0, 1] };
+const C1 = { order: 1, args: [[3, 2, 4], 6], expected: [1, 2] };
+const C2 = { order: 4, args: [[3, 3], 6], expected: [0, 1] };
+const CASES = [C0, C1, C2];
+const HASH = batteryHash(CASES);
+const shown = CASES.map(({ args, expected }) => ({ args, expected }));
 const CODE = 'def two_sum(nums, target):\n    return [0, 1]\n';
-const accepted = { language: 'python', code: CODE, verdict: 'ACCEPTED', passed: 3, total: 3, failedCase: null, elapsedMs: 9 } as any;
+const accepted = { language: 'python', code: CODE, verdict: 'ACCEPTED', passed: 3, total: 3, batteryHash: HASH, failedCase: null, elapsedMs: 9 } as any;
 const reported = { index: 1, actual: [0, 1], actualOmitted: false, error: null };
 const wrong = { ...accepted, verdict: 'WRONG_ANSWER', passed: 1, failedCase: reported } as any;
 
 const row = (o: any = {}) => ({
   id: 's1', userId: 'm1', problemId: 'p1', language: 'python', code: CODE, verdict: 'ACCEPTED', passedCases: 3,
-  totalCases: 3, failedCase: null, elapsedMs: 9, evaluatedBy: 'BROWSER', verified: false, createdAt: NOW,
+  totalCases: 3, failedCase: null, batteryHash: HASH, elapsedMs: 9, evaluatedBy: 'BROWSER', verified: false, createdAt: NOW,
   problem: { slug: 'two-sum' }, ...o,
 });
 const failedRow = (o: any = {}) => row({ verdict: 'WRONG_ANSWER', passedCases: 1, failedCase: reported, ...o });
@@ -32,10 +46,10 @@ describe('ProblemSubmissionsService', () => {
 
   beforeEach(async () => {
     prisma = {
-      problem: { findUnique: jest.fn().mockResolvedValue({ id: 'p1', _count: { testCases: 3 }, testCases: CASES }) },
-      // Mirrors the query: the cases of a problem in order, from a position.
-      problemTestCase: { findMany: jest.fn(async ({ skip, take }: any) => CASES.slice(skip, skip + take)) },
+      problem: { findUnique: jest.fn().mockResolvedValue({ id: 'p1', testCases: CASES }) },
+      problemTestCase: { findMany: jest.fn().mockResolvedValue(CASES) },
       problemSubmission: {
+        count: jest.fn().mockResolvedValue(0),
         create: jest.fn(async ({ data }: any) => row({ ...data, failedCase: data.failedCase ?? null })),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(row()),
@@ -49,12 +63,32 @@ describe('ProblemSubmissionsService', () => {
 
   describe('getBattery', () => {
     it('returns every case in order, examples and battery alike', async () => {
-      await expect(svc.getBattery('two-sum')).resolves.toEqual({ cases: CASES });
+      await expect(svc.getBattery('two-sum')).resolves.toEqual({ hash: HASH, cases: shown });
       const { where, select } = prisma.problem.findUnique.mock.calls[0][0];
       expect(where).toEqual({ slug: 'two-sum' });
       expect(select.testCases.where).toBeUndefined();
       expect(select.testCases.orderBy).toEqual({ order: 'asc' });
-      expect(select.testCases.select).toEqual({ args: true, expected: true });
+      expect(select.testCases.select).toEqual({ order: true, args: true, expected: true });
+    });
+
+    it('serves the same fingerprint on every read of the same battery', async () => {
+      const first = await svc.getBattery('two-sum');
+      prisma.problem.findUnique.mockResolvedValue({ id: 'p1', testCases: structuredClone(CASES) });
+      const second = await svc.getBattery('two-sum');
+      expect(first.hash).toMatch(BATTERY_HASH_PATTERN);
+      expect(second.hash).toBe(first.hash);
+    });
+
+    it.each([
+      ['an input', [{ ...C0, args: [[2, 7, 11, 15], 10] }, C1, C2]],
+      ['an expected output', [C0, { ...C1, expected: [2, 1] }, C2]],
+      ['an order value', [C0, C1, { ...C2, order: 5 }]],
+      ['the sequence', [C1, C0, C2]],
+      ['one case fewer', CASES.slice(0, 2)],
+      ['one case more', [...CASES, { order: 6, args: [[1, 2], 3], expected: [0, 1] }]],
+    ])('serves another fingerprint after a change in %s', async (_label, testCases) => {
+      prisma.problem.findUnique.mockResolvedValue({ id: 'p1', testCases });
+      expect((await svc.getBattery('two-sum')).hash).not.toBe(HASH);
     });
 
     it('throws 404 for an unknown slug', async () => {
@@ -69,7 +103,8 @@ describe('ProblemSubmissionsService', () => {
       const { data } = prisma.problemSubmission.create.mock.calls[0][0];
       expect(data).toEqual({
         userId: 'm1', problemId: 'p1', language: 'python', code: CODE, verdict: 'ACCEPTED',
-        passedCases: 3, totalCases: 3, failedCase: undefined, elapsedMs: 9, evaluatedBy: 'BROWSER', verified: false,
+        passedCases: 3, totalCases: 3, failedCase: undefined, batteryHash: HASH, elapsedMs: 9,
+        evaluatedBy: 'BROWSER', verified: false,
       });
       expect(dto).toEqual({
         id: 's1', language: 'python', code: CODE, verdict: 'ACCEPTED', passed: 3, total: 3, failedCase: null,
@@ -93,16 +128,20 @@ describe('ProblemSubmissionsService', () => {
 
     it('answers with the failing case joined to its input and expected output from the battery', async () => {
       const dto = await svc.create(member, 'two-sum', wrong);
-      expect(dto.failedCase).toEqual({ ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false });
-      expect(prisma.problemTestCase.findMany.mock.calls[0][0]).toMatchObject({
-        where: { problemId: 'p1' }, orderBy: { order: 'asc' }, skip: 1, take: 1,
+      expect(dto.failedCase).toEqual({
+        ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false, caseOmittedReason: null,
       });
     });
 
-    it('does not load the battery to store a submission', async () => {
-      await svc.create(member, 'two-sum', accepted);
-      expect(prisma.problem.findUnique.mock.calls[0][0].select).toEqual({ id: true, _count: { select: { testCases: true } } });
+    it('reads the battery once to check and answer a submission', async () => {
+      await svc.create(member, 'two-sum', wrong);
+      expect(prisma.problem.findUnique).toHaveBeenCalledTimes(1);
       expect(prisma.problemTestCase.findMany).not.toHaveBeenCalled();
+    });
+
+    it('stores the fingerprint it computed, not the one it received', async () => {
+      await svc.create(member, 'two-sum', accepted);
+      expect(prisma.problemSubmission.create.mock.calls[0][0].data.batteryHash).toBe(batteryHash(CASES));
     });
 
     it('throws 404 for an unknown slug and stores nothing', async () => {
@@ -117,6 +156,52 @@ describe('ProblemSubmissionsService', () => {
       const error = await attempt.catch((e) => e.getResponse().error);
       expect(error).toMatchObject({ code: BATTERY_MISMATCH_CODE, details: { total: 3 } });
       expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a result judged against a battery whose content has changed, with the same count', async () => {
+      const edited = [C0, { ...C1, expected: [2, 1] }, C2];
+      prisma.problem.findUnique.mockResolvedValue({ id: 'p1', testCases: edited });
+      const attempt = svc.create(member, 'two-sum', accepted);
+      await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+      const error = await attempt.catch((e) => e.getResponse().error);
+      expect(error).toMatchObject({ code: BATTERY_MISMATCH_CODE, details: { total: 3 } });
+      expect(prisma.problemSubmission.count).not.toHaveBeenCalled();
+      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts the result once it carries the current fingerprint', async () => {
+      const edited = [C0, { ...C1, expected: [2, 1] }, C2];
+      prisma.problem.findUnique.mockResolvedValue({ id: 'p1', testCases: edited });
+      await svc.create(member, 'two-sum', { ...accepted, batteryHash: batteryHash(edited) });
+      expect(prisma.problemSubmission.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts the caller’s submissions of the last 24 hours, across problems', async () => {
+      jest.useFakeTimers().setSystemTime(NOW);
+      try {
+        await svc.create(member, 'two-sum', accepted);
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(prisma.problemSubmission.count.mock.calls[0][0]).toEqual({
+        where: { userId: 'm1', createdAt: { gte: new Date('2026-12-08T15:00:00Z') } },
+      });
+    });
+
+    it('stores the submission that reaches the daily limit', async () => {
+      prisma.problemSubmission.count.mockResolvedValue(SUBMISSION_DAILY_LIMIT - 1);
+      await svc.create(member, 'two-sum', accepted);
+      expect(prisma.problemSubmission.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 429 in the rate-limit envelope past the daily limit, and changes nothing stored', async () => {
+      prisma.problemSubmission.count.mockResolvedValue(SUBMISSION_DAILY_LIMIT);
+      const err = await svc.create(member, 'two-sum', accepted).catch((e) => e);
+      expect(err).toBeInstanceOf(HttpException);
+      expect(err.getStatus()).toBe(429);
+      expect(err.getResponse()).toEqual({ error: { code: RATE_LIMITED_CODE, message: expect.stringContaining('500') } });
+      expect(prisma.problemSubmission.create).not.toHaveBeenCalled();
+      expect(Object.keys(prisma.problemSubmission)).toEqual(['count', 'create', 'findMany', 'findUnique']);
     });
 
     it('answers 401 when the caller’s account no longer exists', async () => {
@@ -192,22 +277,55 @@ describe('ProblemSubmissionsService', () => {
     it('resolves the failing case from the battery when it is read', async () => {
       prisma.problemSubmission.findUnique.mockResolvedValue(failedRow());
       const dto = await svc.get(member, 'two-sum', 's1');
-      expect(dto.failedCase).toEqual({ ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false });
+      expect(dto.failedCase).toEqual({
+        ...reported, args: [[3, 2, 4], 6], expected: [1, 2], caseOmitted: false, caseOmittedReason: null,
+      });
+      expect(prisma.problemTestCase.findMany.mock.calls[0][0]).toEqual({
+        where: { problemId: 'p1' }, orderBy: { order: 'asc' }, select: { order: true, args: true, expected: true },
+      });
+    });
+
+    it('does not read the battery for a submission without a failing case', async () => {
+      await svc.get(member, 'two-sum', 's1');
+      expect(prisma.problemTestCase.findMany).not.toHaveBeenCalled();
     });
 
     it('omits a case above the display bound and says so', async () => {
       const big = Array.from({ length: SUBMISSION_CASE_DISPLAY_BOUNDS.maxSize }, (_, i) => i);
-      prisma.problemTestCase.findMany.mockResolvedValue([{ args: [big], expected: big }]);
-      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow());
+      const battery = [C0, { order: 1, args: [big], expected: big }];
+      prisma.problemTestCase.findMany.mockResolvedValue(battery);
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow({ batteryHash: batteryHash(battery) }));
       const dto = await svc.get(member, 'two-sum', 's1');
-      expect(dto.failedCase).toEqual({ ...reported, args: null, expected: null, caseOmitted: true });
+      expect(dto.failedCase).toEqual({
+        ...reported, args: null, expected: null, caseOmitted: true, caseOmittedReason: 'TOO_LARGE',
+      });
       expect(JSON.stringify(dto).length).toBeLessThan(1_000);
     });
 
-    it('omits the case when the battery no longer has that position', async () => {
+    it.each([
+      ['the case at that position was edited', [C0, { ...C1, args: [[9, 9], 18] }, C2]],
+      ['another case was edited', [{ ...C0, expected: [1, 0] }, C1, C2]],
+      ['a case was inserted before it', [C0, { order: 1, args: [[1, 1], 2], expected: [0, 1] }, { ...C1, order: 2 }, C2]],
+      ['the battery got shorter', [C0]],
+    ])('reports the case as changed when %s', async (_label, battery) => {
+      prisma.problemTestCase.findMany.mockResolvedValue(battery);
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow());
+      const dto = await svc.get(member, 'two-sum', 's1');
+      expect(dto.failedCase).toEqual({
+        ...reported, args: null, expected: null, caseOmitted: true, caseOmittedReason: 'CHANGED',
+      });
+    });
+
+    it('reports the case as changed when the row carries no fingerprint', async () => {
+      prisma.problemSubmission.findUnique.mockResolvedValue(failedRow({ batteryHash: null }));
+      const dto = await svc.get(member, 'two-sum', 's1');
+      expect(dto.failedCase).toMatchObject({ args: null, expected: null, caseOmittedReason: 'CHANGED' });
+    });
+
+    it('reports the case as changed when the position is past the battery', async () => {
       prisma.problemSubmission.findUnique.mockResolvedValue(failedRow({ failedCase: { ...reported, index: 9 } }));
       const dto = await svc.get(member, 'two-sum', 's1');
-      expect(dto.failedCase).toMatchObject({ index: 9, args: null, expected: null, caseOmitted: true });
+      expect(dto.failedCase).toMatchObject({ index: 9, args: null, expected: null, caseOmittedReason: 'CHANGED' });
     });
 
     it('answers another member with the same 404 as an unknown id', async () => {
