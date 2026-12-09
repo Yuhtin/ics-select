@@ -26,3 +26,8 @@ export function memberId(value: string): string {
   if (!ID.test(value)) throw new NotFoundException('member not found');
   return value;
 }
+
+export function cycleId(value: string): string {
+  if (!ID.test(value)) throw new NotFoundException('cycle not found');
+  return value;
+}
