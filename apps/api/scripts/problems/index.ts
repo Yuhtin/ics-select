@@ -5,6 +5,7 @@ import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { groupAnagrams } from './group-anagrams';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
+import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -31,4 +32,5 @@ export const PROBLEMS: ProblemSeed[] = [
   twoSumII,
   threeSum,
   validSudoku,
+  longestSubstringWithoutRepeatingCharacters,
 ];
