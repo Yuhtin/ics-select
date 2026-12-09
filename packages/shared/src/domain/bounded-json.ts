@@ -48,7 +48,10 @@ export function isBoundedJson(value: unknown, bounds: JsonBounds): value is Json
       return true;
     }
     if (!isPlainObject(v as object)) return false;
-    for (const key of Object.keys(v as object)) {
+    // Keys are visited one at a time, so the budget ends the walk before a
+    // very wide object is listed in full.
+    for (const key in v as Record<string, unknown>) {
+      if (!Object.prototype.hasOwnProperty.call(v, key)) continue;
       if (!spend(key.length + 4) || !walk((v as Record<string, unknown>)[key], depth + 1)) return false;
     }
     return true;

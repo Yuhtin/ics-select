@@ -54,6 +54,25 @@ describe('isBoundedJson', () => {
     expect(isBoundedJson({ ['k'.repeat(250)]: 1 }, bounds)).toBe(false);
   });
 
+  it('stops reading a wide object once the budget is spent', () => {
+    let reads = 0;
+    const wide = new Proxy(Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`key${i}`, i])), {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && key.startsWith('key')) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(isBoundedJson(wide, { maxDepth: 4, maxSize: 100 })).toBe(false);
+    expect(reads).toBeLessThan(20);
+  });
+
+  it('ignores inherited keys', () => {
+    const child = Object.create(null, { own: { value: 1, enumerable: true } }) as Record<string, unknown>;
+    expect(isBoundedJson(child, bounds)).toBe(true);
+    const plain = { own: 1 };
+    expect(isBoundedJson(plain, { maxDepth: 1, maxSize: 2 + 3 + 4 + 1 })).toBe(true);
+  });
+
   it('never underestimates the JSON length', () => {
     const samples = [[1, 2, 3], { a: 'b', c: [true, null] }, 'text', [[], {}], -12.25];
     for (const value of samples) {
