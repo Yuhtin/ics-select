@@ -1,4 +1,5 @@
 import type { ProblemSeed } from './types';
+import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
@@ -27,4 +28,5 @@ export const PROBLEMS: ProblemSeed[] = [
   longestConsecutiveSequence,
   containerWithMostWater,
   twoSumII,
+  threeSum,
 ];
