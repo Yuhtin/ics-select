@@ -10,6 +10,7 @@
  */
 import { Prisma, PrismaClient } from '@ics-select/prisma';
 import { PROBLEMS } from './problems';
+import { PROBLEM_CATALOG } from './problems/catalog';
 import { ITEMS } from './seed-library';
 import { formatProblemIssue, problemSetIssues, type ProblemSeed } from '../src/problems/problem-seed';
 import { renderUnlinkedSummary } from '../src/problems/problem-validation-report';
@@ -91,7 +92,7 @@ async function seedProblem(p: ProblemSeed) {
 async function main() {
   console.log(`Upserting ${PROBLEMS.length} problem(s)...`);
   // The same rules as `validate:problems`.
-  const issues = problemSetIssues(PROBLEMS, ITEMS);
+  const issues = problemSetIssues(PROBLEMS, ITEMS, PROBLEM_CATALOG);
   for (const i of issues.filter((x) => x.severity === 'warning')) console.log(`  warning: ${formatProblemIssue(i)}`);
   const errors = issues.filter((x) => x.severity === 'error');
   if (errors.length > 0) throw new Error(`invalid problem content:\n${errors.map(formatProblemIssue).join('\n')}`);

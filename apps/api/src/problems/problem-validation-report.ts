@@ -1,3 +1,4 @@
+import type { CatalogProgress } from './problem-catalog';
 import { formatProblemIssue, type ProblemIssue, type ProblemSeed } from './problem-seed';
 
 export type ValidationReport = { lines: string[]; ok: boolean };
@@ -45,4 +46,14 @@ export function renderValidationReport(problems: readonly ProblemSeed[], issues:
       : `Valid: ${plural(problems.length, 'problem')}, ${plural(warnings.length, 'warning')}.`,
   );
   return { lines, ok: errors.length === 0 };
+}
+
+/** The closing lines of `validate:problems` about the catalog: authored / planned problems per wave. */
+export function renderCatalogProgress(progress: CatalogProgress): string[] {
+  const total = progress.reduce((sum, w) => ({ authored: sum.authored + w.authored, planned: sum.planned + w.planned }), { authored: 0, planned: 0 });
+  return [
+    'Catalog progress (authored / planned):',
+    ...progress.map((w) => `  wave ${w.wave}: ${w.authored} / ${w.planned}`),
+    `  total: ${total.authored} / ${total.planned}`,
+  ];
 }

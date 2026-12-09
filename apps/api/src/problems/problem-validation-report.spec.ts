@@ -1,5 +1,5 @@
 import type { ProblemIssue, ProblemSeed } from './problem-seed';
-import { renderUnlinkedSummary, renderValidationReport } from './problem-validation-report';
+import { renderCatalogProgress, renderUnlinkedSummary, renderValidationReport } from './problem-validation-report';
 
 const problem = (slug: string, examples: number, battery: number) =>
   ({ slug, examples: Array(examples).fill({}), battery: Array(battery).fill({}) }) as unknown as ProblemSeed;
@@ -86,5 +86,17 @@ describe('renderValidationReport', () => {
     expect(lines[1]).toBe('  FAIL two-sum: 3 examples + 8 battery cases (1 error, 1 warning)');
     expect(lines.indexOf('Errors (1):')).toBeLessThan(lines.indexOf('Warnings (1):'));
     expect(lines[lines.length - 1]).toBe('Invalid: 1 error, 1 warning.');
+  });
+});
+
+describe('renderCatalogProgress', () => {
+  it('prints authored / planned per wave and the total', () => {
+    expect(
+      renderCatalogProgress([
+        { wave: 1, authored: 5, planned: 107 },
+        { wave: 2, authored: 0, planned: 21 },
+        { wave: 3, authored: 0, planned: 22 },
+      ]),
+    ).toEqual(['Catalog progress (authored / planned):', '  wave 1: 5 / 107', '  wave 2: 0 / 21', '  wave 3: 0 / 22', '  total: 5 / 150']);
   });
 });
