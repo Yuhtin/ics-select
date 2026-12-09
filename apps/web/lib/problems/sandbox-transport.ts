@@ -1,4 +1,11 @@
-import { isBoundedJson, type ForbiddenConstructRule, type JsonBounds, type JsonValue } from '@ics-select/shared';
+import {
+  CASE_OUTPUT_MAX_LENGTH,
+  isBoundedJson,
+  type ForbiddenConstructRule,
+  type JsonBounds,
+  type JsonValue,
+  type TraceFrame,
+} from '@ics-select/shared';
 
 /** A problem's constraints as the Python driver reads them: protected arguments by position. */
 export type DriverConstraints = {
@@ -30,6 +37,14 @@ export type SandboxMessage =
       /** Message of the problem constraint the case broke. */
       violation?: string | null;
       stdout: string;
+      stderr?: string;
+      /** Whether the stream was cut at CASE_OUTPUT_MAX_LENGTH. */
+      stdoutTruncated?: boolean;
+      stderrTruncated?: boolean;
+      /** Line of the member's code the error or the broken rule points at. */
+      line?: number | null;
+      /** The calls in the member's code that led to the error, outermost first. */
+      trace?: TraceFrame[];
       elapsedMs: number;
       fatal: boolean;
       /** Set by `readSandboxMessage` when the returned value was left out because it is outside RETURN_VALUE_BOUNDS. */
@@ -54,6 +69,23 @@ export const RETURN_VALUE_BOUNDS: JsonBounds = { maxDepth: 64, maxSize: 2_000_00
 
 export const UNUSABLE_RETURN_VALUE = 'The returned value is too large or too deeply nested to be checked.';
 
+// Most calls of an error a result may list; the driver sends fewer.
+const TRACE_MAX_FRAMES = 50;
+const NAME_MAX_LENGTH = 200;
+
+const isLine = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const isOptional = (v: unknown, type: 'string' | 'boolean') => v === undefined || typeof v === type;
+
+function isTrace(value: unknown): value is TraceFrame[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= TRACE_MAX_FRAMES &&
+    value.every(
+      (f) => typeof f === 'object' && f !== null && isLine(f.line) && typeof f.name === 'string' && f.name.length <= NAME_MAX_LENGTH,
+    )
+  );
+}
+
 /** Checks the envelope of a message. The `actual` of a result is checked by `readSandboxMessage`. */
 function isSandboxEnvelope(value: unknown): value is SandboxMessage {
   if (typeof value !== 'object' || value === null) return false;
@@ -71,6 +103,11 @@ function isSandboxEnvelope(value: unknown): value is SandboxMessage {
         (m.error === null || typeof m.error === 'string') &&
         (m.violation === undefined || m.violation === null || typeof m.violation === 'string') &&
         typeof m.stdout === 'string' &&
+        isOptional(m.stderr, 'string') &&
+        isOptional(m.stdoutTruncated, 'boolean') &&
+        isOptional(m.stderrTruncated, 'boolean') &&
+        (m.line === undefined || m.line === null || isLine(m.line)) &&
+        (m.trace === undefined || isTrace(m.trace)) &&
         typeof m.elapsedMs === 'number' &&
         typeof m.fatal === 'boolean'
       );
@@ -88,6 +125,25 @@ function isSandboxEnvelope(value: unknown): value is SandboxMessage {
 export function readSandboxMessage(value: unknown): SandboxMessage | null {
   if (!isSandboxEnvelope(value)) return null;
   if (value.type !== 'result') return value;
+  return readResult(withinOutputLimit(value));
+}
+
+type ResultMessage = Extract<SandboxMessage, { type: 'result' }>;
+
+/** The result with each output stream within CASE_OUTPUT_MAX_LENGTH, marked as truncated when it was cut here. */
+function withinOutputLimit(result: ResultMessage): ResultMessage {
+  const stderr = result.stderr ?? '';
+  if (result.stdout.length <= CASE_OUTPUT_MAX_LENGTH && stderr.length <= CASE_OUTPUT_MAX_LENGTH) return result;
+  return {
+    ...result,
+    stdout: result.stdout.slice(0, CASE_OUTPUT_MAX_LENGTH),
+    stderr: stderr.slice(0, CASE_OUTPUT_MAX_LENGTH),
+    stdoutTruncated: result.stdoutTruncated === true || result.stdout.length > CASE_OUTPUT_MAX_LENGTH,
+    stderrTruncated: result.stderrTruncated === true || stderr.length > CASE_OUTPUT_MAX_LENGTH,
+  };
+}
+
+function readResult(value: ResultMessage): ResultMessage {
   if (isBoundedJson(value.actual, RETURN_VALUE_BOUNDS)) return value.unreadable ? { ...value, unreadable: false } : value;
   // A case that already failed keeps its own error.
   if (!value.ok && value.error !== null) return { ...value, actual: null, unreadable: false };

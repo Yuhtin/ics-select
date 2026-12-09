@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CASE_OUTPUT_MAX_LENGTH } from '@ics-select/shared';
 import { RETURN_VALUE_BOUNDS, UNUSABLE_RETURN_VALUE, readSandboxMessage } from './sandbox-transport';
 
 const result = (extra: Record<string, unknown> = {}) => ({
@@ -62,6 +63,40 @@ describe('readSandboxMessage', () => {
     expect(readSandboxMessage(result({ ok: false, actual: new Date(0), error: 'ValueError: boom' }))).toEqual(
       result({ ok: false, actual: null, error: 'ValueError: boom', unreadable: false }),
     );
+  });
+
+  it('accepts a result with its error stream, truncation marks, error line and calls', () => {
+    const message = result({
+      ok: false, actual: null, error: 'ValueError: boom (line 2)', stderr: 'warn\n', stdoutTruncated: true,
+      stderrTruncated: false, line: 2, trace: [{ line: 5, name: 'f' }, { line: 2, name: 'helper' }],
+    });
+    expect(readSandboxMessage(message)).toBe(message);
+    expect(readSandboxMessage(result({ line: null, trace: [] }))).toMatchObject({ line: null, trace: [] });
+  });
+
+  it.each([
+    ['a non-string stderr', { stderr: 1 }],
+    ['a non-boolean truncation mark', { stdoutTruncated: 'yes' }],
+    ['a line that is not a positive integer', { line: 0 }],
+    ['a fractional line', { line: 1.5 }],
+    ['calls that are not a list', { trace: 'f' }],
+    ['a call without a name', { trace: [{ line: 1 }] }],
+    ['a call with an invalid line', { trace: [{ line: -1, name: 'f' }] }],
+    ['more calls than a result may list', { trace: Array.from({ length: 51 }, () => ({ line: 1, name: 'f' })) }],
+  ])('drops a result with %s', (_label, extra) => {
+    expect(readSandboxMessage(result(extra))).toBeNull();
+  });
+
+  it('cuts an output stream longer than a case keeps and marks it', () => {
+    const long = 'x'.repeat(CASE_OUTPUT_MAX_LENGTH + 10);
+    expect(readSandboxMessage(result({ stdout: long }))).toEqual(
+      result({ stdout: 'x'.repeat(CASE_OUTPUT_MAX_LENGTH), stderr: '', stdoutTruncated: true, stderrTruncated: false }),
+    );
+    expect(readSandboxMessage(result({ stderr: long, stdoutTruncated: true }))).toMatchObject({
+      stdout: '', stderr: 'x'.repeat(CASE_OUTPUT_MAX_LENGTH), stdoutTruncated: true, stderrTruncated: true,
+    });
+    const exact = result({ stdout: 'x'.repeat(CASE_OUTPUT_MAX_LENGTH) });
+    expect(readSandboxMessage(exact)).toBe(exact);
   });
 
   it('accepts a value at the nesting limit', () => {

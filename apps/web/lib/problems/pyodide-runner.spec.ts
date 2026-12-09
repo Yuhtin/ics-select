@@ -71,6 +71,104 @@ describe('PyodideRunner', () => {
     expect(transports[0].disposed).toBe(false); // reused by the next run
   });
 
+  it('carries what the case wrote and where its error points', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    const trace = [{ line: 4, name: 'f' }, { line: 2, name: 'helper' }];
+    transports[0].answer(null, {
+      ok: false, error: 'ValueError: boom (line 2)', stdout: 'out\n', stderr: 'err\n', stdoutTruncated: true,
+      stderrTruncated: false, line: 2, trace,
+    });
+    await expect(run).resolves.toEqual([
+      {
+        actual: null, stdout: 'out\n', stderr: 'err\n', stdoutTruncated: true, errorLine: 2, errorTrace: trace,
+        error: 'ValueError: boom (line 2)', timedOut: false, elapsedMs: 2,
+      },
+    ]);
+  });
+
+  it('a broken rule carries its line', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(null, { ok: false, violation: 'No division. (line 3)', line: 3, stderr: '', trace: [] });
+    await expect(run).resolves.toEqual([
+      { actual: null, stdout: '', errorLine: 3, error: null, timedOut: false, elapsedMs: 2, violation: 'No division. (line 3)' },
+    ]);
+  });
+
+  it('reports loading while it waits for the interpreter, then running; a later run reports running only', async () => {
+    const { runner, transports } = setup();
+    const phases: string[] = [];
+    const onPhase = (phase: string) => phases.push(phase);
+    const first = runner.run(request([[1], [2]], { onPhase }));
+    await settle();
+    expect(phases).toEqual(['loading']);
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    expect(phases).toEqual(['loading', 'running']);
+    transports[0].answer(1);
+    await settle();
+    transports[0].answer(2);
+    await first;
+    // The second case found the interpreter up.
+    expect(phases).toEqual(['loading', 'running', 'running']);
+
+    phases.length = 0;
+    const second = runner.run(request([[1]], { onPhase }));
+    await settle();
+    transports[0].answer(1);
+    await second;
+    expect(phases).toEqual(['running']);
+  });
+
+  it('a run that starts after a warm-up finished does not report loading', async () => {
+    const { runner, transports } = setup();
+    runner.prepare();
+    transports[0].emit({ type: 'ready' });
+    const phases: string[] = [];
+    const run = runner.run(request([[1]], { onPhase: (phase) => phases.push(phase) }));
+    await settle();
+    transports[0].answer(1);
+    await run;
+    expect(phases).toEqual(['running']);
+  });
+
+  it('reports loading again after a time limit replaced the sandbox, and when loading failed', async () => {
+    const { runner, transports } = setup();
+    const phases: string[] = [];
+    const onPhase = (phase: string) => phases.push(phase);
+    const slow = runner.run(request([[1]], { onPhase }));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(slow).resolves.toMatchObject([{ timedOut: true }]);
+
+    phases.length = 0;
+    const next = runner.run(request([[1]], { onPhase }));
+    await settle();
+    expect(phases).toEqual(['loading']);
+    transports[1].emit({ type: 'init-error', message: 'offline' });
+    await expect(next).rejects.toBeInstanceOf(RunnerUnavailableError);
+
+    // Nothing is kept of the failed load: the next run starts a new sandbox.
+    phases.length = 0;
+    const retry = runner.run(request([[7]], { onPhase }));
+    await settle();
+    expect(transports).toHaveLength(3);
+    transports[2].emit({ type: 'ready' });
+    await settle();
+    transports[2].answer(7);
+    await expect(retry).resolves.toMatchObject([{ actual: 7 }]);
+    expect(phases).toEqual(['loading', 'running']);
+  });
+
   it('ignores results that do not belong to the pending case', async () => {
     const { runner, transports } = setup();
     const run = runner.run(request([[1]]));

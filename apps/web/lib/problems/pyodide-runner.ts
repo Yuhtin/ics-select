@@ -1,5 +1,6 @@
 import {
   CASE_TIME_LIMIT_MS,
+  caseOutput,
   type CaseExecution,
   type CodeRunner,
   type JsonValue,
@@ -42,6 +43,8 @@ interface Session {
   settleReady: { resolve: () => void; reject: (error: Error) => void } | null;
   loadTimer: ReturnType<typeof setTimeout>;
   pending: PendingCase | null;
+  /** Whether the interpreter has reported that it is up. */
+  loaded: boolean;
   closed: boolean;
 }
 
@@ -121,6 +124,7 @@ export class PyodideRunner implements CodeRunner {
       settleReady,
       loadTimer: setTimeout(() => this.close(session, 'Loading took too long.'), this.loadTimeLimitMs),
       pending: null,
+      loaded: false,
       closed: false,
     };
     this.session = session;
@@ -133,6 +137,7 @@ export class PyodideRunner implements CodeRunner {
     switch (message.type) {
       case 'ready':
         clearTimeout(session.loadTimer);
+        session.loaded = true;
         session.settleReady?.resolve();
         session.settleReady = null;
         return;
@@ -149,7 +154,14 @@ export class PyodideRunner implements CodeRunner {
         const violation = message.violation ?? null;
         const execution: CaseExecution = {
           actual: message.actual,
-          stdout: message.stdout,
+          ...caseOutput({
+            stdout: message.stdout,
+            stderr: message.stderr,
+            stdoutTruncated: message.stdoutTruncated,
+            stderrTruncated: message.stderrTruncated,
+            errorLine: message.line,
+            errorTrace: message.trace,
+          }),
           error: message.ok || violation !== null ? null : (message.error ?? 'Unknown error'),
           timedOut: false,
           elapsedMs: Math.round(message.elapsedMs),
@@ -192,8 +204,11 @@ export class PyodideRunner implements CodeRunner {
     constraints: DriverConstraints | null,
   ): Promise<CaseExecution> {
     const session = this.ensureSession();
+    // Only a run that has to wait for the interpreter reports the wait.
+    if (!session.loaded) request.onPhase?.('loading');
     await session.ready;
     if (session.closed) return failure('The run was stopped.');
+    request.onPhase?.('running');
     const id = this.nextId++;
 
     return new Promise<CaseExecution>((finish) => {
