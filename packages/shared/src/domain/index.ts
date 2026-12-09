@@ -8,3 +8,4 @@ export * from './judge.js';
 export * from './bounded-json.js';
 export * from './storable-text.js';
 export * from './submission.js';
+export * from './problem-reading.js';
