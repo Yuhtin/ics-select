@@ -5,8 +5,9 @@ import { clsx } from 'clsx';
 import { Plus, X } from 'lucide-react';
 import type { JsonValue, ProblemParam } from '@ics-select/shared';
 import {
-  CUSTOM_CASE_MAX_LENGTH,
   emptyCustomCase,
+  fieldMaxLength,
+  isEmptyCustomCase,
   parseCustomCase,
   readCustomCase,
   saveCustomCase,
@@ -20,7 +21,10 @@ import { CODE_TEXT } from './case-output';
 export type CustomCaseRead = { kind: 'off' } | { kind: 'invalid' } | { kind: 'ready'; args: JsonValue[] };
 
 export interface CustomCaseHandle {
-  /** Validates what is typed. An invalid case shows what is wrong beside its fields and takes the focus. */
+  /**
+   * Validates what is typed. An invalid case shows what is wrong beside its
+   * fields and takes the focus. A case with nothing typed is not in use.
+   */
   read(): CustomCaseRead;
 }
 
@@ -36,6 +40,7 @@ interface CustomCaseInputProps {
 type Problems = { errors: (string | null)[]; general: string | null };
 
 const PLACEHOLDER_MAX_LENGTH = 60;
+const NOT_STORED = 'Custom case not saved: this browser could not store it';
 
 function placeholderOf(value: JsonValue | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -52,6 +57,8 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
     () => readCustomCase(browserDraftStorage(), scope, params.length) ?? emptyCustomCase(params.length),
   );
   const [problems, setProblems] = useState<Problems | null>(null);
+  // Whether the last change was kept in this browser.
+  const [stored, setStored] = useState(true);
   const fields = useRef<(HTMLTextAreaElement | null)[]>([]);
   // Where the focus goes after the member adds or removes the case.
   const focusAfterToggle = useRef(false);
@@ -59,7 +66,7 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
 
   const update = (next: CustomCaseDraft) => {
     setDraft(next);
-    saveCustomCase(browserDraftStorage(), scope, next);
+    setStored(saveCustomCase(browserDraftStorage(), scope, next));
   };
 
   useEffect(() => {
@@ -71,7 +78,10 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
 
   useImperativeHandle(ref, () => ({
     read() {
-      if (!draft.enabled) return { kind: 'off' };
+      if (!draft.enabled || isEmptyCustomCase(draft.inputs)) {
+        setProblems(null);
+        return { kind: 'off' };
+      }
       const parsed = parseCustomCase(params, draft.inputs);
       if (parsed.ok) {
         setProblems(null);
@@ -96,6 +106,9 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
     setProblems((p) => p && { errors: p.errors.map((e, i) => (i === index ? null : e)), general: null });
   };
 
+  // A function without parameters has nothing to enter.
+  if (params.length === 0) return null;
+
   if (!draft.enabled) {
     return (
       <section
@@ -119,7 +132,13 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
       className="rounded-card border border-border-token bg-surface p-4"
     >
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Custom case</h2>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          <h2 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Custom case</h2>
+          {/* Always present, so a change of its text is announced. */}
+          <span role="status" data-testid="custom-case-status" className="font-sans text-xs text-fg-mute">
+            {stored ? '' : NOT_STORED}
+          </span>
+        </div>
         <Button variant="ghost" size="sm" className="min-h-9" onClick={() => toggle(false)}>
           <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
           Remove
@@ -127,7 +146,7 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
       </div>
       <p id={`${id}-hint`} className="mt-2 font-sans text-sm text-fg-mute">
         One JSON value per parameter. Run calls your function with it after the examples and shows what it returned.
-        Submit does not use it.
+        Submit does not use it. Left empty, Run uses the examples only.
       </p>
       <div className="mt-4 space-y-3">
         {params.map((param, i) => {
@@ -148,7 +167,8 @@ export function CustomCaseInput({ ref, scope, params, example }: CustomCaseInput
                 rows={1}
                 value={draft.inputs[i] ?? ''}
                 onChange={(event) => edit(i, event.target.value)}
-                maxLength={CUSTOM_CASE_MAX_LENGTH}
+                // The fields share one limit: each holds what the others leave of it.
+                maxLength={fieldMaxLength(draft.inputs, i)}
                 placeholder={placeholderOf(example?.[i])}
                 spellCheck={false}
                 autoCapitalize="off"

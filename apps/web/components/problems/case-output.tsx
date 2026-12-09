@@ -6,6 +6,7 @@ import { CASE_OUTPUT_MAX_LENGTH, type CaseOutput, type TraceFrame } from '@ics-s
 export const CODE_TEXT = 'code-text font-mono text-[13px] leading-relaxed';
 
 const TRUNCATED = `Truncated: only the first ${CASE_OUTPUT_MAX_LENGTH.toLocaleString('en-US')} characters were kept.`;
+const UNAVAILABLE = 'The output of this case could not be read.';
 
 /** One output stream of a case. The text is shown as plain text, as it was written. */
 function OutputStream({ label, testId, text, truncated }: { label: string; testId: string; text: string; truncated: boolean }) {
@@ -34,9 +35,15 @@ export function CaseStreams({ output }: { output: CaseOutput }) {
   const stderr = output.stderr ?? '';
   const stdoutShown = output.stdout !== '' || output.stdoutTruncated === true;
   const stderrShown = stderr !== '' || output.stderrTruncated === true;
-  if (!stdoutShown && !stderrShown) return null;
+  const unavailable = output.outputUnavailable === true;
+  if (!stdoutShown && !stderrShown && !unavailable) return null;
   return (
     <div className="mt-3 space-y-3">
+      {unavailable && (
+        <p data-testid="output-unavailable" className="font-sans text-xs text-fg-soft">
+          {UNAVAILABLE}
+        </p>
+      )}
       {stdoutShown && (
         <OutputStream label="Stdout" testId="case-stdout" text={output.stdout} truncated={output.stdoutTruncated === true} />
       )}

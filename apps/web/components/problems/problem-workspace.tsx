@@ -113,6 +113,8 @@ function unsubmittable(source: string): string | null {
 }
 
 const NO_RESULT = 'The run ended before your code produced a result. Try again.';
+const CUSTOM_CASE_FAILED = 'The custom case could not be run.';
+const RUN_BLOCKED = 'Nothing was run: the custom case has a value that cannot be used. Correct it or remove the case, then run again.';
 
 const IDLE_HINT = 'Run your code against the examples, or submit it to check every case.';
 // The interpreter is downloaded and started by the first run that needs it.
@@ -225,6 +227,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const [openError, setOpenError] = useState<string | null>(null);
   // Why the last Submit did not start; cleared by the next action.
   const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
+  // Whether the last Run did not start because of the custom case; cleared by the next action.
+  const [runBlocked, setRunBlocked] = useState(false);
   // A past submission waiting for the member to confirm replacing the editor's code.
   const [pendingOpen, setPendingOpen] = useState<SubmissionSummary | null>(null);
   // Code that already exists in the history: the last one submitted or opened.
@@ -318,19 +322,29 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     if (busy) return;
     // An invalid custom case is reported beside its fields, and nothing runs.
     const own = customCase.current?.read() ?? { kind: 'off' };
-    if (own.kind === 'invalid') return;
-    setActivity('run');
     setSubmitBlocked(null);
     setRunError(null);
+    setRunBlocked(own.kind === 'invalid');
+    if (own.kind === 'invalid') {
+      // What the panel showed came from an earlier run, not from this one.
+      setView(null);
+      return;
+    }
+    setActivity('run');
     try {
       // Run judges the example cases only and stores nothing.
       const judgement = await execute(code.current, problem.examples);
       // The member's own case runs after the examples, whatever their result. It has no expected output.
       let custom: CustomCaseResult | null = null;
       if (own.kind === 'ready') {
-        const [execution] = await runCases(code.current, [{ args: own.args }]);
-        if (!execution) throw new Error(NO_RESULT);
-        custom = { args: own.args, execution };
+        try {
+          const [execution] = await runCases(code.current, [{ args: own.args }]);
+          if (!execution) throw new Error(NO_RESULT);
+          custom = { args: own.args, execution };
+        } catch (err) {
+          // The examples keep their results; the case reports why it has none.
+          custom = { args: own.args, failure: err instanceof Error ? err.message : CUSTOM_CASE_FAILED };
+        }
       }
       setView({ kind: 'run', judgement, custom });
     } catch (err) {
@@ -391,6 +405,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     // Code that cannot be stored is not run: its result would have nowhere to go.
     const blocked = unsubmittable(code.current);
     setSubmitBlocked(blocked);
+    setRunBlocked(false);
     if (blocked) return;
     setActivity('submit');
     setRunError(null);
@@ -472,6 +487,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     if (busy) return;
     setActivity('open');
     setSubmitBlocked(null);
+    setRunBlocked(false);
     setOpenError(null);
     try {
       const submission = await fetchStored(summary.id);
@@ -673,6 +689,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                 {submitBlocked}
               </p>
             )}
+            {runBlocked && (
+              <p role="alert" data-testid="run-blocked" className={`${ALERT} border-l-warn`}>
+                {RUN_BLOCKED}
+              </p>
+            )}
             {runError ? (
               <div role="alert" data-testid="run-error" className={`${ALERT} border-l-danger`}>
                 <p>{runError.message}</p>
@@ -706,7 +727,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   </p>
                 )}
               </>
-            ) : (
+            ) : runBlocked ? null : (
               <p className="font-sans text-sm text-fg-mute">
                 {!activity ? IDLE_HINT : phase === 'loading' ? LOADING_HINT : ACTIVITY_HINT[activity]}
               </p>

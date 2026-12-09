@@ -41,6 +41,9 @@ const RAISES =
 const BROKEN = 'def two_sum(nums, target)\n    return []  # syntax';
 const RAISES_ON_CUSTOM = `${CORRECT}  # custom raises`;
 const LOOPS_ON_CUSTOM = `${CORRECT}  # custom loops`;
+const UNREADABLE_ON_CUSTOM = `${CORRECT}  # custom unreadable`;
+const OUTPUT_UNAVAILABLE = `${CORRECT}  # output unavailable`;
+const UNREADABLE = 'Your function returned a value that could not be read.';
 
 const OUTPUT_LIMIT = 20_000;
 
@@ -52,12 +55,12 @@ type FakeOptions = {
 };
 
 async function mockProblemPage(page: Page, options: FakeOptions = {}) {
-  await page.addInitScript(({ gates, failedLoads, limit }) => {
+  await page.addInitScript(({ gates, failedLoads, limit, unreadable }) => {
     // Not the member's first session: the token is set once, so signing out stays signed out.
     localStorage.setItem('ics_access_token', 'problems-token');
     type Execution = {
       actual: unknown; stdout: string; error: string | null; timedOut: boolean; elapsedMs: number;
-      stderr?: string; stdoutTruncated?: boolean; stderrTruncated?: boolean;
+      stderr?: string; stdoutTruncated?: boolean; stderrTruncated?: boolean; outputUnavailable?: boolean;
       errorLine?: number; errorTrace?: { line: number; name: string }[];
     };
     type RunRequest = {
@@ -105,7 +108,11 @@ async function mockProblemPage(page: Page, options: FakeOptions = {}) {
       if (isCustom && code.includes('# custom raises')) {
         return { ...ok(null), stdout: 'reached\n', error: 'KeyError: 13 (line 2)', errorLine: 2, errorTrace: [{ line: 2, name: 'two_sum' }] };
       }
-      if (isCustom && code.includes('# custom loops')) return { ...ok(null), timedOut: true, elapsedMs: 10_000 };
+      if (isCustom && code.includes('# custom loops')) {
+        return { ...ok(null), stdout: 'entering the loop\n', timedOut: true, elapsedMs: 10_000 };
+      }
+      // A case that ends without a result of the code: the run of that case is rejected.
+      if (isCustom && code.includes('# custom unreadable')) throw new Error(unreadable);
       const execution = ok(code.includes('# correct') ? (answers[key] ?? null) : null);
       if (code.includes('# prints')) execution.stdout = `checking ${key}\n  -> done\n`;
       if (code.includes('# stderr')) execution.stderr = `warning: slow path for ${key}\n`;
@@ -115,6 +122,7 @@ async function mockProblemPage(page: Page, options: FakeOptions = {}) {
         execution.stderr = 'e'.repeat(limit);
         execution.stderrTruncated = true;
       }
+      if (code.includes('# output unavailable')) execution.outputUnavailable = true;
       if (code.includes('# markup')) {
         execution.stdout = '<img src=x data-testid="injected" onerror="window.__injected = true"><b>bold</b>\n';
         execution.stderr = '<script>window.__injected = true</script>\n';
@@ -156,7 +164,7 @@ async function mockProblemPage(page: Page, options: FakeOptions = {}) {
         return executions;
       },
     };
-  }, { gates: options.gates ?? [], failedLoads: options.failedLoads ?? 0, limit: OUTPUT_LIMIT });
+  }, { gates: options.gates ?? [], failedLoads: options.failedLoads ?? 0, limit: OUTPUT_LIMIT, unreadable: UNREADABLE });
 
   const requests: Request[] = [];
   await page.route(`${API_BASE}/**`, (route) => {
@@ -294,6 +302,7 @@ test.describe('custom case', () => {
     await expect(customResult(page)).toHaveCount(0);
     expect(await sentRuns(page)).toHaveLength(0);
     await expect(runButton(page)).toBeEnabled();
+    await expect(page.getByTestId('run-blocked')).toContainText('Nothing was run');
 
     // Editing a field clears its message; the other one stays until it is fixed.
     await customFields(page).nth(0).fill(CUSTOM_NUMS);
@@ -370,13 +379,109 @@ test.describe('custom case', () => {
     await expect(customResult(page)).toContainText(CUSTOM_SHOWN);
   });
 
-  test('a case that never finishes reports the time limit as an example does', async ({ page }) => {
+  test('a case that never finishes reports the time limit as an example does, with what it printed', async ({ page }) => {
     await openProblem(page);
     await addCustomCase(page);
     await runCode(page, LOOPS_ON_CUSTOM);
     await expect(customResult(page)).toHaveAttribute('data-status', 'TIME_LIMIT_EXCEEDED');
     await expect(customResult(page)).toContainText('Execution was stopped after 10 seconds.');
+    await expect(customResult(page).getByTestId('case-stdout').locator('pre')).toHaveText('entering the loop\n');
+    await expect(customResult(page).getByTestId('partial-output-note')).toHaveText(
+      'Output printed just before the limit may not be shown.',
+    );
+    // The examples keep their results.
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(results(page)).toHaveCount(3);
     await expect(runButton(page)).toBeEnabled();
+  });
+
+  test('a case whose run has no result says so in its own row and leaves the examples judged', async ({ page }) => {
+    await openProblem(page);
+    await addCustomCase(page);
+    await runCode(page, UNREADABLE_ON_CUSTOM);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(results(page)).toHaveCount(3);
+    for (const row of await results(page).all()) await expect(row).toHaveAttribute('data-status', 'PASSED');
+    await expect(customResult(page)).toHaveAttribute('data-status', 'NOT_COMPLETED');
+    await expect(customResult(page)).toContainText(CUSTOM_SHOWN);
+    await expect(customResult(page).getByTestId('custom-case-failure')).toHaveText(UNREADABLE);
+    await expect(page.getByTestId('run-error')).toHaveCount(0);
+    await expect(runButton(page)).toBeEnabled();
+  });
+
+  test('a case in use with every field empty is not in use: Run runs the examples and nothing is stored', async ({ page }) => {
+    await openProblem(page);
+    await page.getByRole('button', { name: 'Add custom case' }).click();
+    await runCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(results(page)).toHaveCount(3);
+    await expect(customResult(page)).toHaveCount(0);
+    await expect(customErrors(page)).toHaveCount(0);
+    await expect(page.getByTestId('run-blocked')).toHaveCount(0);
+    expect((await sentRuns(page)).map((r) => r.cases.length)).toEqual([3]);
+    expect(await page.evaluate((key) => localStorage.getItem(key), CUSTOM_KEY)).toBeNull();
+
+    // Only spaces is nothing typed too.
+    await customFields(page).nth(0).fill('  ');
+    await runButton(page).click();
+    await expect(verdict(page)).toHaveText('Accepted');
+    expect(await sentRuns(page)).toHaveLength(2);
+    expect(await page.evaluate((key) => localStorage.getItem(key), CUSTOM_KEY)).toBeNull();
+  });
+
+  test('a Run that validation stops clears the results of the earlier run', async ({ page }) => {
+    await openProblem(page);
+    await runCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+
+    await addCustomCase(page, '[1, 5', CUSTOM_TARGET);
+    await runButton(page).click();
+    await expect(page.getByTestId('run-blocked')).toBeVisible();
+    await expect(verdict(page)).toHaveCount(0);
+    await expect(results(page)).toHaveCount(0);
+    expect(await sentRuns(page)).toHaveLength(1);
+
+    // The next run that starts takes the message away.
+    await customFields(page).nth(0).fill(CUSTOM_NUMS);
+    await runButton(page).click();
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByTestId('run-blocked')).toHaveCount(0);
+  });
+
+  test('a float past the safe integers is accepted when written with an exponent; an object with a repeated key is not', async ({ page }) => {
+    await openProblem(page);
+    await addCustomCase(page, '[1e21, 2.5]', '1e21');
+    await runCode(page, CORRECT);
+    await expect(customResult(page)).toBeVisible();
+    expect((await sentRuns(page)).at(-1)?.cases).toEqual([{ args: [[1e21, 2.5], 1e21] }]);
+
+    await customFields(page).nth(0).fill('{"a": 1, "a": 2}');
+    await runButton(page).click();
+    await expect(customErrors(page)).toHaveText('An object has the same key more than once.');
+  });
+
+  test('the fields share one length limit', async ({ page }) => {
+    await openProblem(page);
+    await addCustomCase(page, '[1, 5, 8]', '13');
+    await expect(customFields(page).nth(0)).toHaveAttribute('maxlength', String(10_000 - 2));
+    await expect(customFields(page).nth(1)).toHaveAttribute('maxlength', String(10_000 - 9));
+  });
+
+  test('says so when the case cannot be kept in this browser', async ({ page }) => {
+    await openProblem(page);
+    await page.getByRole('button', { name: 'Add custom case' }).click();
+    await expect(page.getByTestId('custom-case-status')).toHaveText('');
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await customFields(page).nth(0).fill(CUSTOM_NUMS);
+    await expect(page.getByTestId('custom-case-status')).toHaveText('Custom case not saved: this browser could not store it');
+    // It still runs.
+    await customFields(page).nth(1).fill(CUSTOM_TARGET);
+    await runCode(page, CORRECT);
+    await expect(customResult(page)).toContainText('[1, 2]');
   });
 
   test('is not offered on a screen without the editor, and nothing is read from the storage there', async ({ page }) => {
@@ -436,6 +541,14 @@ test.describe('output of a case', () => {
     // The block scrolls inside the case instead of stretching the page.
     const box = await first.getByLabel('Stdout').boundingBox();
     expect(box?.height).toBeLessThanOrEqual(240);
+  });
+
+  test('output that could not be read back says so and keeps the result of the case', async ({ page }) => {
+    await openProblem(page);
+    await runCode(page, OUTPUT_UNAVAILABLE);
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(results(page).first().getByTestId('output-unavailable')).toHaveText('The output of this case could not be read.');
+    await expect(results(page).first().getByTestId('case-stdout')).toHaveCount(0);
   });
 
   test('output is shown as text: markup in it is not interpreted', async ({ page }) => {
@@ -514,11 +627,35 @@ test.describe('errors', () => {
 test.describe('loading the Python environment', () => {
   test('the first run says it is loading Python, then that it is running; the next run only runs', async ({ page }) => {
     await openProblem(page, { gates: ['load', 'run'] });
-    await runCode(page, CORRECT);
+    await editor(page).fill(CORRECT);
+    // Every text the Run button and the Results panel show from here on.
+    await page.evaluate(() => {
+      const w = window as unknown as { __labels: string[]; __hints: string[] };
+      w.__labels = [];
+      w.__hints = [];
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Run')!;
+      const panel = document.querySelector('section[aria-label="Results"]')!;
+      const watch = (node: Element, into: string[]) =>
+        new MutationObserver(() => {
+          const text = node.textContent?.trim() ?? '';
+          if (into.at(-1) !== text) into.push(text);
+        }).observe(node, { childList: true, subtree: true, characterData: true });
+      watch(button, w.__labels);
+      watch(panel, w.__hints);
+    });
+    await runButton(page).click();
 
     const loading = page.getByRole('button', { name: 'Loading Python…' });
     await expect(loading).toBeVisible();
     await expect(loading).toBeDisabled();
+    // Straight from Run to loading: the button and the panel never said it was running.
+    const shown = await page.evaluate(() => {
+      const w = window as unknown as { __labels: string[]; __hints: string[] };
+      return { labels: w.__labels, hints: w.__hints };
+    });
+    expect(shown.labels).toEqual(['Loading Python…']);
+    expect(shown.hints).toHaveLength(1);
+    expect(shown.hints[0]).toContain('The first run downloads the Python runtime');
     await expect(page.getByText('The first run downloads the Python runtime')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Running…' })).toHaveCount(0);
 

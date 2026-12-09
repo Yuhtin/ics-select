@@ -16,8 +16,13 @@ import type { ProblemDto } from '../../lib/queries/problems';
 import { displayArgs, displayText, displayValue } from '../../lib/problems/format';
 import { CODE_TEXT, CaseStreams, ErrorLocation } from './case-output';
 
-/** The member's own case as it ran. It has no expected output, so it is never judged. */
-export type CustomCaseResult = { args: JsonValue[]; execution: CaseExecution };
+/**
+ * The member's own case as it ran, or why it has no result. It has no expected
+ * output, so it is never judged.
+ */
+export type CustomCaseResult =
+  | { args: JsonValue[]; execution: CaseExecution; failure?: undefined }
+  | { args: JsonValue[]; failure: string; execution?: undefined };
 
 type GoToLine = (line: number) => void;
 type Failure = Exclude<CaseStatus, 'PASSED' | 'WRONG_ANSWER' | 'NOT_RUN'>;
@@ -80,9 +85,14 @@ function CaseDiagnostics({
         </>
       )}
       {status === 'TIME_LIMIT_EXCEEDED' && (
-        <p className="mt-3 font-sans text-sm text-fg-soft">
-          Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
-        </p>
+        <>
+          <p className="mt-3 font-sans text-sm text-fg-soft">
+            Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
+          </p>
+          <p data-testid="partial-output-note" className="mt-1 font-sans text-xs text-fg-mute">
+            Output printed just before the limit may not be shown.
+          </p>
+        </>
       )}
     </>
   );
@@ -129,6 +139,27 @@ function CaseRow({ problem, result, onGoToLine }: { problem: ProblemDto; result:
 /** The member's own case: its input, then what it returned or how it ended. No pass or fail mark. */
 function CustomCaseRow({ problem, result, onGoToLine }: { problem: ProblemDto; result: CustomCaseResult; onGoToLine?: GoToLine }) {
   const { args, execution } = result;
+  if (!execution) {
+    // The case has no result: the examples above keep theirs.
+    return (
+      <li
+        data-testid="custom-case-result"
+        data-status="NOT_COMPLETED"
+        className="rounded-card border border-border-token border-l-[3px] border-l-warn bg-surface p-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-sans text-xs font-semibold uppercase tracking-label text-fg-mute">Custom case</h3>
+          <span className="font-sans text-xs font-semibold text-warn">No result</span>
+        </div>
+        <dl className="mt-3 space-y-2">
+          <Field label="Input">{displayArgs(problem.params, args)}</Field>
+        </dl>
+        <p data-testid="custom-case-failure" className="mt-3 font-sans text-sm leading-relaxed text-fg-soft">
+          {displayText(result.failure)}
+        </p>
+      </li>
+    );
+  }
   // With nothing to compare against, a case that returned is neither passed nor wrong.
   const outcome = judgeCase(null, execution, 'EXACT');
   const failure: Failure | null = outcome === 'PASSED' || outcome === 'WRONG_ANSWER' ? null : outcome;
