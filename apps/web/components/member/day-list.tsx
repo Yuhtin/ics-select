@@ -78,10 +78,11 @@ export function DayList({ label, hint, items, activeItemId, now }: DayListProps)
               <Link
                 href={problemHrefFromItem(item.problem.slug, item.id)}
                 aria-label={`Solve here: ${item.title}`}
-                className="inline-flex min-h-11 flex-none items-center gap-1.5 rounded-input px-2 font-sans text-xs font-semibold text-fg-soft underline decoration-1 underline-offset-2 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+                className="inline-flex min-h-11 min-w-11 flex-none items-center justify-center gap-1.5 rounded-input px-2 font-sans text-xs font-semibold text-fg-soft underline decoration-1 underline-offset-2 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
               >
                 <CodeXml aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
-                Solve here
+                {/* Narrow screens keep the icon; the link's name carries the words. */}
+                <span className="hidden sm:inline">Solve here</span>
               </Link>
             </div>
           );
