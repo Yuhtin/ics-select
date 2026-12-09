@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Loader2, Play } from 'lucide-react';
-import { judge, type Judgement } from '@ics-select/shared';
+import { judge, judgeCase, type Judgement } from '@ics-select/shared';
 import type { ProblemDto } from '../../lib/queries/problems';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { Button } from '../ui/button';
@@ -22,6 +22,8 @@ const CodeEditor = dynamic(() => import('./code-editor'), { ssr: false, loading:
 
 const DIFFICULTY_LABEL = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' } as const;
 const LANGUAGE_LABEL = { python: 'Python 3' } as const;
+// Matches the `lg:` breakpoint of the grid below.
+const EDITOR_LAYOUT_QUERY = '(min-width: 1024px)';
 
 export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const code = useRef(problem.starterCode);
@@ -30,7 +32,12 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const [runError, setRunError] = useState<string | null>(null);
 
   useEffect(() => {
-    getCodeRunner().prepare?.();
+    const runner = getCodeRunner();
+    // Warm up only where the two-column editor layout is shown; elsewhere the
+    // interpreter loads on the first Run.
+    if (window.matchMedia(EDITOR_LAYOUT_QUERY).matches) runner.prepare?.();
+    // Leaving the page releases the interpreter.
+    return () => runner.dispose?.();
   }, []);
 
   const run = async () => {
@@ -43,6 +50,9 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         language: problem.language,
         problem: { functionName: problem.functionName, params: problem.params },
         cases: problem.examples.map((e) => ({ args: e.args })),
+        // Nothing runs past the first case that does not pass.
+        stopWhen: (execution, index) =>
+          judgeCase(problem.examples[index].expected, execution, problem.comparison) !== 'PASSED',
       });
       // Run judges the example cases only and stores nothing.
       setJudgement(judge(problem.examples, executions, problem.comparison));

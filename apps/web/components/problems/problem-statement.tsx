@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import type { ProblemDto } from '../../lib/queries/problems';
 import { formatArgs, formatValue } from '../../lib/problems/format';
 
-const CODE = 'rounded-[6px] bg-surface-strong px-1.5 py-0.5 font-mono text-[0.86em] text-fg';
+const CODE = 'rounded-input bg-surface-strong px-1.5 py-0.5 font-mono text-[0.86em] text-fg';
 
 function inline(text: string): ReactNode {
   // Odd segments sit between backticks.
