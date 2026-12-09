@@ -2,6 +2,20 @@ import { formatProblemIssue, type ProblemIssue, type ProblemSeed } from './probl
 
 export type ValidationReport = { lines: string[]; ok: boolean };
 
+/**
+ * The closing lines of `seed:problems` about problems that declare a library
+ * item the database does not have, and so were written without a link.
+ * Empty when every declared item was found.
+ */
+export function renderUnlinkedSummary(slugs: readonly string[]): string[] {
+  if (slugs.length === 0) return [];
+  return [
+    `${plural(slugs.length, 'problem')} left without a library link because the item is not in the database:`,
+    ...slugs.map((slug) => `  ${slug}`),
+    'Run seed:library and then seed:problems again to link them.',
+  ];
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**

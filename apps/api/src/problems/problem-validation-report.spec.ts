@@ -1,5 +1,5 @@
 import type { ProblemIssue, ProblemSeed } from './problem-seed';
-import { renderValidationReport } from './problem-validation-report';
+import { renderUnlinkedSummary, renderValidationReport } from './problem-validation-report';
 
 const problem = (slug: string, examples: number, battery: number) =>
   ({ slug, examples: Array(examples).fill({}), battery: Array(battery).fill({}) }) as unknown as ProblemSeed;
@@ -8,6 +8,24 @@ const issue = (slug: string, field: string, message: string, severity: ProblemIs
 });
 
 const PROBLEMS = [problem('two-sum', 3, 8), problem('group-anagrams', 2, 12)];
+
+describe('renderUnlinkedSummary', () => {
+  it('says nothing when every problem was linked', () => {
+    expect(renderUnlinkedSummary([])).toEqual([]);
+  });
+
+  it('counts and lists the problems left without a link', () => {
+    expect(renderUnlinkedSummary(['two-sum', 'group-anagrams'])).toEqual([
+      '2 problems left without a library link because the item is not in the database:',
+      '  two-sum',
+      '  group-anagrams',
+      'Run seed:library and then seed:problems again to link them.',
+    ]);
+    expect(renderUnlinkedSummary(['two-sum'])[0]).toBe(
+      '1 problem left without a library link because the item is not in the database:',
+    );
+  });
+});
 
 describe('renderValidationReport', () => {
   it('prints one line per problem and passes when nothing is wrong', () => {

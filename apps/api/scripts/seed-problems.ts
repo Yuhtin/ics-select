@@ -12,8 +12,12 @@ import { Prisma, PrismaClient } from '@ics-select/prisma';
 import { PROBLEMS } from './problems';
 import { ITEMS } from './seed-library';
 import { formatProblemIssue, problemSetIssues, type ProblemSeed } from '../src/problems/problem-seed';
+import { renderUnlinkedSummary } from '../src/problems/problem-validation-report';
 
 const prisma = new PrismaClient();
+
+// Problems whose declared library item is not in this database.
+const unlinked: string[] = [];
 
 async function resolveLibraryItemId(p: ProblemSeed): Promise<string | undefined> {
   if (!p.libraryItem) return undefined;
@@ -24,6 +28,7 @@ async function resolveLibraryItemId(p: ProblemSeed): Promise<string | undefined>
   });
   if (!item) {
     console.log(`  [${p.slug}] library item "${title}" (${url}) not found, left unlinked`);
+    unlinked.push(p.slug);
     return undefined;
   }
   if (item.problem && item.problem.slug !== p.slug) {
@@ -91,6 +96,8 @@ async function main() {
   const errors = issues.filter((x) => x.severity === 'error');
   if (errors.length > 0) throw new Error(`invalid problem content:\n${errors.map(formatProblemIssue).join('\n')}`);
   for (const p of PROBLEMS) await seedProblem(p);
+  // Not a failure: the library seed may not have run on this database yet.
+  for (const line of renderUnlinkedSummary(unlinked)) console.log(line);
   console.log('Seed complete.');
 }
 
