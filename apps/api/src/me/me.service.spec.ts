@@ -1,4 +1,4 @@
-import { MeService } from './me.service';
+import { EXPORT_SUBMISSIONS_LIMIT, MeService } from './me.service';
 
 function fakePrisma() {
   const user = {
@@ -20,7 +20,7 @@ function fakePrisma() {
     cycleMembership: { findMany: jest.fn(async () => []) },
     weeklyPlan: { findMany: jest.fn(async () => []) },
     classAttendance: { findMany: jest.fn(async () => []) },
-    problemSubmission: { findMany: jest.fn(async () => [] as unknown[]) },
+    problemSubmission: { findMany: jest.fn(async () => [] as unknown[]), count: jest.fn(async () => 0) },
   };
 }
 
@@ -45,8 +45,32 @@ describe('MeService', () => {
     expect(result.problemSubmissions).toEqual([submission]);
     const query = (prisma.problemSubmission.findMany.mock.calls[0] as unknown[])[0] as any;
     expect(query.where).toEqual({ userId: 'u-1' });
-    expect(query.orderBy).toEqual({ createdAt: 'asc' });
+    expect(query.orderBy).toEqual({ createdAt: 'desc' });
+    expect(query.take).toBe(EXPORT_SUBMISSIONS_LIMIT);
     expect(query.select.code).toBe(true);
+  });
+
+  it('exportForUser reports the total and no truncation when every submission fits', async () => {
+    const prisma = fakePrisma();
+    prisma.problemSubmission.findMany.mockResolvedValue([{ id: 's1' }, { id: 's2' }]);
+    prisma.problemSubmission.count.mockResolvedValue(2);
+    const result = await new MeService(prisma as any).exportForUser('u-1');
+    expect(result.problemSubmissionsTotal).toBe(2);
+    expect(result.problemSubmissionsTruncated).toBe(false);
+    expect((prisma.problemSubmission.count.mock.calls[0] as unknown[])[0]).toEqual({ where: { userId: 'u-1' } });
+  });
+
+  it('exportForUser carries the most recent 1000 submissions and flags that there are more', async () => {
+    const prisma = fakePrisma();
+    const rows = Array.from({ length: EXPORT_SUBMISSIONS_LIMIT }, (_, i) => ({ id: `s${i}`, code: 'x' }));
+    prisma.problemSubmission.findMany.mockResolvedValue(rows);
+    prisma.problemSubmission.count.mockResolvedValue(EXPORT_SUBMISSIONS_LIMIT + 250);
+    const result = await new MeService(prisma as any).exportForUser('u-1');
+    expect(EXPORT_SUBMISSIONS_LIMIT).toBe(1000);
+    expect(result.problemSubmissions).toHaveLength(1000);
+    expect(result.problemSubmissions[0]).toHaveProperty('code');
+    expect(result.problemSubmissionsTotal).toBe(1250);
+    expect(result.problemSubmissionsTruncated).toBe(true);
   });
 
   it('deleteUser calls prisma.user.delete', async () => {
