@@ -11,6 +11,7 @@
     "brand:audit": "node scripts/audit-academy-brand.mjs",
     "test": "playwright test",
     "test:unit": "vitest run",
+    "test:problems": "vitest run lib/problems/seeded-problems.spec.ts",
     "test:update": "playwright test --update-snapshots"
   },
   "dependencies": {

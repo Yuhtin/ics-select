@@ -20,9 +20,25 @@ beforeAll(async () => {
   run = installDriver(await loadPyodide({ indexURL }));
 }, 60_000);
 
+// A case may take at most a quarter of the product's per-case limit here.
+const CASE_TIME_BUDGET_MS = CASE_TIME_LIMIT_MS / 4;
+
+// One case, as the product runs it: the same driver, the same constraints
+// (`toDriverConstraints` is what the page's runner sends with every case).
+//
+// Time is measured here, in node, and not by the browser worker. The product
+// counts its limit on the page, from posting a case to receiving its result,
+// so that span holds the driver call plus the copies of the arguments and of
+// the result between page, frame and worker. This harness has no messages:
+// it times the driver call and one structured clone per hop the product
+// makes (two for the arguments, two for the result). The interpreter is the
+// same Pyodide build, under node's WebAssembly engine instead of a
+// browser's, on whatever machine runs the spec. The budget of a quarter of
+// the limit is what absorbs those differences.
 const execute = (code: string, problem: Problem, args: JsonValue[]): CaseExecution => {
   const started = performance.now();
-  const out = run(code, problem.functionName, args, toDriverConstraints(problem));
+  const received = structuredClone(structuredClone(args));
+  const out = structuredClone(structuredClone(run(code, problem.functionName, received, toDriverConstraints(problem))));
   return {
     actual: out.actual as JsonValue,
     stdout: out.stdout,
@@ -45,14 +61,36 @@ describe.each(PROBLEMS.map((p) => [p.slug, p] as const))('seeded problem %s', (_
       expect(readSandboxMessage(message), `case ${index + 1}`).toBe(message);
     }
   });
+  const label = (index: number) =>
+    index < problem.examples.length ? `examples[${index}]` : `battery[${index - problem.examples.length}]`;
   const solve = () => cases.map((c) => execute(problem.solutionCode, problem, c.args));
 
   it('the official solution is Accepted on its own examples and battery', () => {
     const judgement = judge(cases, solve(), problem.comparison);
     expect(judgement.cases.find((c) => c.status !== 'PASSED')).toBeUndefined();
     expect(judgement).toMatchObject({ verdict: 'ACCEPTED', passed: cases.length, total: cases.length });
-    // Every case, including the largest input, runs far inside the per-case limit.
-    expect(Math.max(...judgement.cases.map((c) => c.elapsedMs))).toBeLessThan(CASE_TIME_LIMIT_MS / 4);
+  });
+
+  it('the official solution runs every case within a quarter of the per-case time limit', () => {
+    const slow = solve()
+      .map((execution, index) => ({ case: label(index), elapsedMs: Math.round(execution.elapsedMs) }))
+      .filter((c) => c.elapsedMs >= CASE_TIME_BUDGET_MS);
+    expect(slow, `cases at or above ${CASE_TIME_BUDGET_MS} ms`).toEqual([]);
+  });
+
+  it('runs under the constraints the problem declares', () => {
+    const { forbidden = [], immutableParams = [] } = problem.constraints ?? {};
+    const sent = toDriverConstraints(problem);
+    if (forbidden.length === 0 && immutableParams.length === 0) {
+      expect(sent).toBeNull();
+      return;
+    }
+    expect(sent).toEqual({
+      forbidden,
+      immutableArgs: immutableParams.map((name) => ({ name, index: problem.params.findIndex((param) => param.name === name) })),
+    });
+    // The official solution breaks none of them, on any case.
+    expect(solve().filter((execution) => execution.violation)).toEqual([]);
   });
 
   it('every expected output is what the official solution returns', () => {

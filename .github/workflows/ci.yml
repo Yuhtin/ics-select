@@ -63,5 +63,19 @@ jobs:
       - name: Unit tests (api)
         run: pnpm --filter @ics-select/api test
 
+      # Structure of every authored problem file. Reads no database and runs
+      # no Python. Relies on two earlier steps: the shared package built by
+      # Typecheck and the Prisma client from "Generate Prisma client" (the
+      # library seed file it reads imports the client).
+      - name: Validate problem content
+        run: pnpm --filter @ics-select/api validate:problems
+
+      # Every official solution against all of its cases, in the Python
+      # runtime of the installed pyodide package. Nothing is downloaded. The
+      # step ends after five minutes whatever the solutions do.
+      - name: Run official solutions of the problems
+        timeout-minutes: 5
+        run: pnpm --filter @ics-select/web test:problems
+
       - name: Build
         run: pnpm build
