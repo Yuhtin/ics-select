@@ -22,6 +22,10 @@ export class MeService {
           firstOpenedAt: true,
           solutionViewedAt: true,
           firstSolvedAt: true,
+          // Active time on the problem, in seconds: the total, and the total at the first accepted submission.
+          activeSeconds: true,
+          activeSecondsAtFirstSolve: true,
+          lastActiveAt: true,
         },
       }),
       this.prisma.problemSubmission.count({ where: { userId } }),

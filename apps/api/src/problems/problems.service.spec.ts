@@ -13,6 +13,8 @@ const row = (o: any = {}) => ({
     { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
     { args: [[3, 2, 4], 6], expected: [1, 2] },
   ],
+  // The caller's progress row on the problem: none until they open it.
+  progress: [],
   ...o,
 });
 
@@ -30,12 +32,12 @@ describe('ProblemsService', () => {
 
   it('throws 404 for an unknown slug', async () => {
     prisma.problem.findUnique.mockResolvedValue(null);
-    await expect(svc.getBySlug('nope')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.getBySlug('nope', 'm1')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.problem.findUnique.mock.calls[0][0].where).toEqual({ slug: 'nope' });
   });
 
   it('returns statement, signature, starter code and examples', async () => {
-    await expect(svc.getBySlug('two-sum')).resolves.toEqual({
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toEqual({
       slug: 'two-sum', title: 'Two Sum', statement: 'Enunciado', language: 'python',
       functionName: 'two_sum',
       params: [{ name: 'nums', type: 'list[int]' }, { name: 'target', type: 'int' }],
@@ -46,16 +48,25 @@ describe('ProblemsService', () => {
         { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
         { args: [[3, 2, 4], 6], expected: [1, 2] },
       ],
+      activeSeconds: 0,
+    });
+  });
+
+  it('returns the active seconds of the caller, read from their own progress row', async () => {
+    prisma.problem.findUnique.mockResolvedValue(row({ progress: [{ activeSeconds: 1085 }] }));
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ activeSeconds: 1085 });
+    expect(prisma.problem.findUnique.mock.calls[0][0].select.progress).toEqual({
+      where: { userId: 'm1' }, select: { activeSeconds: true },
     });
   });
 
   it.each(['ANY_ORDER_OUTER', 'ANY_ORDER_NESTED'])('carries the comparison mode %s declared by the problem', async (comparison) => {
     prisma.problem.findUnique.mockResolvedValue(row({ comparison }));
-    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ comparison });
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ comparison });
   });
 
   it('queries only example cases, in order', async () => {
-    await svc.getBySlug('two-sum');
+    await svc.getBySlug('two-sum', 'm1');
     const { select } = prisma.problem.findUnique.mock.calls[0][0];
     expect(select.testCases.where).toEqual({ isExample: true });
     expect(select.testCases.orderBy).toEqual({ order: 'asc' });
@@ -65,9 +76,9 @@ describe('ProblemsService', () => {
     prisma.problem.findUnique.mockResolvedValue(
       row({ solutionCode: 'def two_sum(): ...', solutionExplanation: 'x', hints: ['h'], id: 'p1', wave: 1 }),
     );
-    const dto = await svc.getBySlug('two-sum');
+    const dto = await svc.getBySlug('two-sum', 'm1');
     expect(Object.keys(dto).sort()).toEqual([
-      'comparison', 'constraints', 'difficulty', 'examples', 'functionName', 'hints', 'language', 'params',
+      'activeSeconds', 'comparison', 'constraints', 'difficulty', 'examples', 'functionName', 'hints', 'language', 'params',
       'returnType', 'slug', 'sourceUrl', 'starterCode', 'statement', 'title',
     ]);
     const { select } = prisma.problem.findUnique.mock.calls[0][0];
@@ -77,20 +88,20 @@ describe('ProblemsService', () => {
 
   it('returns the hints in their stored order', async () => {
     prisma.problem.findUnique.mockResolvedValue(row({ hints: ['a', 'b', 'c'] }));
-    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ hints: ['a', 'b', 'c'] });
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ hints: ['a', 'b', 'c'] });
     expect(prisma.problem.findUnique.mock.calls[0][0].select.hints).toBe(true);
   });
 
   it('returns no hints when the stored value is not a list of texts', async () => {
     for (const [hints, expected] of [[null, []], ['one hint', []], [{ 0: 'a' }, []], [['a', 3, '', '  ', 'b'], ['a', 'b']]] as const) {
       prisma.problem.findUnique.mockResolvedValue(row({ hints }));
-      await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ hints: expected });
+      await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ hints: expected });
     }
   });
 
   it('returns the starter code without trailing blank lines', async () => {
     prisma.problem.findUnique.mockResolvedValue(row({ starterCode: 'def two_sum(nums, target):\n    pass\n\n  \n\n' }));
-    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ starterCode: 'def two_sum(nums, target):\n    pass' });
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ starterCode: 'def two_sum(nums, target):\n    pass' });
   });
 
   it('returns the constraints the problem declares', async () => {
@@ -99,20 +110,20 @@ describe('ProblemsService', () => {
       immutableParams: ['nums'],
     };
     prisma.problem.findUnique.mockResolvedValue(row({ constraints }));
-    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ constraints });
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ constraints });
     expect(prisma.problem.findUnique.mock.calls[0][0].select.constraints).toBe(true);
   });
 
   it('returns null constraints when the stored value does not have the constraints shape', async () => {
     for (const constraints of [['Div'], 'no division', { forbidden: [{ kind: 'operator', names: 'Div', message: 'x' }] }]) {
       prisma.problem.findUnique.mockResolvedValue(row({ constraints }));
-      await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ constraints: null });
+      await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ constraints: null });
     }
   });
 
   it('a problem without a library item has null difficulty and source', async () => {
     prisma.problem.findUnique.mockResolvedValue(row({ libraryItem: null }));
-    await expect(svc.getBySlug('two-sum')).resolves.toMatchObject({ difficulty: null, sourceUrl: null });
+    await expect(svc.getBySlug('two-sum', 'm1')).resolves.toMatchObject({ difficulty: null, sourceUrl: null });
   });
 });
 

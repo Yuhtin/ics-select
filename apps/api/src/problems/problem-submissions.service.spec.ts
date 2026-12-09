@@ -53,8 +53,8 @@ describe('ProblemSubmissionsService', () => {
         create: jest.fn(async ({ data }: any) => row({ ...data, failedCase: data.failedCase ?? null })),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(row()),
-        // The member's earliest accepted submission on the problem.
-        findFirst: jest.fn().mockResolvedValue({ createdAt: NOW }),
+        // The member's earliest accepted submission on the problem: none yet.
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       problemProgress: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -62,6 +62,8 @@ describe('ProblemSubmissionsService', () => {
       },
       // The statement that holds the member's progress row.
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'pp1' }]),
+      // The statement that records the first solve.
+      $executeRaw: jest.fn().mockResolvedValue(1),
       // The callback gets the same fake, so its writes are observed like any other.
       $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
@@ -223,19 +225,28 @@ describe('ProblemSubmissionsService', () => {
       await expect(svc.create(member, 'two-sum', accepted)).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('sets the first-solved time from the first accepted submission, inside the transaction that stores it', async () => {
+    it('records the first solve from the first accepted submission, inside the transaction that stores it', async () => {
       await svc.create(member, 'two-sum', accepted);
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.problemProgress.createMany).toHaveBeenCalledWith({
         data: [{ userId: 'm1', problemId: 'p1' }], skipDuplicates: true,
       });
-      // Only a row with no first-solved time is written, so later accepted submissions change nothing.
-      expect(prisma.problemProgress.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'm1', problemId: 'p1', firstSolvedAt: null }, data: { firstSolvedAt: NOW },
-      });
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      const [text, ...values] = prisma.$executeRaw.mock.calls[0];
+      const statement = text.join('?').replace(/\s+/g, ' ').trim();
+      // One statement: the submission's time and the active seconds counted so far, on a row with no first-solved time.
+      expect(statement).toBe(
+        'UPDATE "ProblemProgress" SET "firstSolvedAt" = s."createdAt", ' +
+          '"activeSecondsAtFirstSolve" = "ProblemProgress"."activeSeconds", ' +
+          '"updatedAt" = (clock_timestamp() AT TIME ZONE \'UTC\') ' +
+          'FROM "ProblemSubmission" s WHERE s."id" = ? AND "ProblemProgress"."userId" = ? ' +
+          'AND "ProblemProgress"."problemId" = ? AND "ProblemProgress"."firstSolvedAt" IS NULL',
+      );
+      expect(values).toEqual(['s1', 'm1', 'p1']);
+      expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
     });
 
-    it('takes the first-solved time from the earliest accepted submission, not from the one being stored', async () => {
+    it('a later accepted submission leaves the first-solved time and the time at first solve as they are', async () => {
       const earlier = new Date('2026-11-01T10:30:00Z');
       prisma.problemSubmission.findFirst.mockResolvedValue({ createdAt: earlier });
       await svc.create(member, 'two-sum', accepted);
@@ -244,7 +255,12 @@ describe('ProblemSubmissionsService', () => {
         orderBy: { createdAt: 'asc' },
         select: { createdAt: true },
       });
-      expect(prisma.problemProgress.updateMany.mock.calls[0][0].data).toEqual({ firstSolvedAt: earlier });
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      // A row with no first-solved time takes the earliest accepted submission's time; the time at first solve is not written.
+      expect(prisma.problemProgress.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.problemProgress.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'm1', problemId: 'p1', firstSolvedAt: null }, data: { firstSolvedAt: earlier },
+      });
     });
 
     it('holds the member’s progress row before storing an accepted submission', async () => {
@@ -255,11 +271,11 @@ describe('ProblemSubmissionsService', () => {
         'SELECT "id" FROM "ProblemProgress" WHERE "userId" = ? AND "problemId" = ? FOR UPDATE',
       );
       expect(lock.slice(1)).toEqual(['m1', 'p1']);
-      // Row created, row held, submission stored, earliest accepted read, first-solved written.
+      // Row created, row held, earlier accepted read, submission stored, first solve recorded.
       expect(order(prisma.problemProgress.createMany)).toBeLessThan(order(prisma.$queryRaw));
-      expect(order(prisma.$queryRaw)).toBeLessThan(order(prisma.problemSubmission.create));
-      expect(order(prisma.problemSubmission.create)).toBeLessThan(order(prisma.problemSubmission.findFirst));
-      expect(order(prisma.problemSubmission.findFirst)).toBeLessThan(order(prisma.problemProgress.updateMany));
+      expect(order(prisma.$queryRaw)).toBeLessThan(order(prisma.problemSubmission.findFirst));
+      expect(order(prisma.problemSubmission.findFirst)).toBeLessThan(order(prisma.problemSubmission.create));
+      expect(order(prisma.problemSubmission.create)).toBeLessThan(order(prisma.$executeRaw));
     });
 
     it('leaves the progress untouched for a submission that is not accepted', async () => {
@@ -268,11 +284,13 @@ describe('ProblemSubmissionsService', () => {
       expect(prisma.problemProgress.createMany).not.toHaveBeenCalled();
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
       expect(prisma.problemProgress.updateMany).not.toHaveBeenCalled();
+      expect(prisma.problemSubmission.findFirst).not.toHaveBeenCalled();
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
     });
 
-    it('fails the submission when the first-solved time cannot be stored', async () => {
+    it('fails the submission when the first solve cannot be stored', async () => {
       const down = new Error('connection lost');
-      prisma.problemProgress.updateMany.mockRejectedValue(down);
+      prisma.$executeRaw.mockRejectedValue(down);
       await expect(svc.create(member, 'two-sum', accepted)).rejects.toBe(down);
     });
 
