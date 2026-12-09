@@ -2,7 +2,13 @@
 // logic. Where the member's code ran is irrelevant here — any runner that
 // honours the contract is judged by the same functions.
 
-export const VERDICTS = ['ACCEPTED', 'WRONG_ANSWER', 'TIME_LIMIT_EXCEEDED', 'RUNTIME_ERROR'] as const;
+export const VERDICTS = [
+  'ACCEPTED',
+  'WRONG_ANSWER',
+  'TIME_LIMIT_EXCEEDED',
+  'RUNTIME_ERROR',
+  'CONSTRAINT_VIOLATED',
+] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 export const VERDICT_LABELS: Record<Verdict, string> = {
@@ -10,6 +16,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   WRONG_ANSWER: 'Wrong Answer',
   TIME_LIMIT_EXCEEDED: 'Time Limit Exceeded',
   RUNTIME_ERROR: 'Runtime Error',
+  CONSTRAINT_VIOLATED: 'Constraint Violated',
 };
 
 // How an obtained output is compared with the expected one. Declared per
@@ -41,10 +48,36 @@ export interface ProblemParam {
   type: string;
 }
 
+// What a forbidden-construct rule looks at in the member's code:
+//   operator  — binary, augmented-assignment and unary operators, named as in
+//               Python's ast module ("Div", "FloorDiv", "Add", "Sub", "USub")
+//   call      — calls by function name: `sum(...)`, `math.prod(...)`
+//   import    — imported modules: `import operator`, `from operator import x`
+//   attribute — attribute names, accessed directly (`a.__truediv__`) or
+//               named in a string literal (`getattr(a, "__truediv__")`)
+export const FORBIDDEN_CONSTRUCT_KINDS = ['operator', 'call', 'import', 'attribute'] as const;
+export type ForbiddenConstructKind = (typeof FORBIDDEN_CONSTRUCT_KINDS)[number];
+
+export interface ForbiddenConstructRule {
+  kind: ForbiddenConstructKind;
+  names: string[];
+  /** Shown to the member when the rule is broken. English. */
+  message: string;
+}
+
+/** Rules a problem declares on top of producing the right output. */
+export interface ProblemConstraints {
+  /** Code constructs the solution may not contain. Checked before running. */
+  forbidden?: ForbiddenConstructRule[];
+  /** Names of the params whose argument the function must leave unchanged. */
+  immutableParams?: string[];
+}
+
 /** What a runner needs to know about a problem to call the member's function. */
 export interface ProblemSignature {
   functionName: string;
   params: ProblemParam[];
+  constraints?: ProblemConstraints | null;
 }
 
 /** Result of executing one case. `actual` is the function's return value. */
@@ -54,6 +87,8 @@ export interface CaseExecution {
   error: string | null;
   timedOut: boolean;
   elapsedMs: number;
+  /** Message of the problem constraint this case broke, if any. */
+  violation?: string | null;
 }
 
 export interface RunRequest {
@@ -71,8 +106,8 @@ export interface RunRequest {
 
 /**
  * Executes code against cases, in order. Returns one CaseExecution per case
- * it ran. It stops after a case that errored, timed out or satisfied
- * `stopWhen`, in which case the result is shorter than `cases`.
+ * it ran. It stops after a case that errored, timed out, broke a constraint
+ * or satisfied `stopWhen`, in which case the result is shorter than `cases`.
  */
 export interface CodeRunner {
   run(request: RunRequest): Promise<CaseExecution[]>;
@@ -89,6 +124,7 @@ export interface CaseJudgement {
   status: CaseStatus;
   actual: JsonValue;
   stdout: string;
+  /** Interpreter message, or the broken rule's message when CONSTRAINT_VIOLATED. */
   error: string | null;
   elapsedMs: number;
 }
@@ -173,8 +209,14 @@ export function judgeCase(
 ): Exclude<CaseStatus, 'NOT_RUN'> {
   if (!execution) return 'RUNTIME_ERROR';
   if (execution.timedOut) return 'TIME_LIMIT_EXCEEDED';
+  if (execution.violation) return 'CONSTRAINT_VIOLATED';
   if (execution.error !== null) return 'RUNTIME_ERROR';
   return outputsMatch(expected, execution.actual, mode) ? 'PASSED' : 'WRONG_ANSWER';
+}
+
+function caseMessage(status: CaseStatus, ex: CaseExecution | undefined): string | null {
+  if (!ex) return 'No result was returned for this case.';
+  return status === 'CONSTRAINT_VIOLATED' ? (ex.violation ?? null) : ex.error;
 }
 
 const NOT_RUN = (index: number): CaseJudgement => ({
@@ -212,7 +254,7 @@ export function judge(
       status,
       actual: ex?.actual ?? null,
       stdout: ex?.stdout ?? '',
-      error: ex ? ex.error : 'No result was returned for this case.',
+      error: caseMessage(status, ex),
       elapsedMs: ex?.elapsedMs ?? 0,
     });
   });
