@@ -63,11 +63,13 @@ Ordenar a lista e comparar cada elemento com o vizinho também resolve, em \`O(n
   battery: [
     { args: [[1]], expected: false },
     { args: [[7, 7]], expected: true },
+    { args: [[1, 2]], expected: false },
     { args: [[5, 1, 5]], expected: true },
     { args: [[0, 3, 0]], expected: true },
     { args: [[6, 0, 2, 0, 9]], expected: true },
     { args: [[-1, 1]], expected: false },
     { args: [[-3, 1, -3]], expected: true },
+    { args: [[2, 2, 2, 2]], expected: true },
     { args: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]], expected: false },
     { args: [[3, 1, 4, 1, 5, 9, 2, 6]], expected: true },
     { args: [[10, 20, 30, 40, 50, 60, 70, 10]], expected: true },
