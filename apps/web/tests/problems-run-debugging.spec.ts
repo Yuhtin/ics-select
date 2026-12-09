@@ -387,7 +387,7 @@ test.describe('custom case', () => {
     await expect(customResult(page)).toContainText('Execution was stopped after 10 seconds.');
     await expect(customResult(page).getByTestId('case-stdout').locator('pre')).toHaveText('entering the loop\n');
     await expect(customResult(page).getByTestId('partial-output-note')).toHaveText(
-      'Output printed just before the limit may not be shown.',
+      'Some of the output may be missing.',
     );
     // The examples keep their results.
     await expect(verdict(page)).toHaveText('Accepted');

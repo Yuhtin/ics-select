@@ -237,6 +237,31 @@ describe('PyodideRunner', () => {
       await expect(run).resolves.toMatchObject([{ stdout: '' }, { stdout: 'second case\n', timedOut: true }]);
     });
 
+    it('a stream the sandbox reports as full is marked as truncated, whatever its length', async () => {
+      const { run, transport } = await started();
+      transport.emit(output(1, 'stdout', 'x\n'));
+      transport.emit({ type: 'output', id: 1, stream: 'stdout', text: '', full: true });
+      transport.emit(output(1, 'stdout', 'not kept\n'));
+      transport.emit({ type: 'output', id: 1, stream: 'stderr', text: 'e\n', full: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toEqual([
+        {
+          actual: null, stdout: 'x\n', stderr: 'e\n', stdoutTruncated: true, stderrTruncated: true,
+          error: null, timedOut: true, elapsedMs: 1_000,
+        },
+      ]);
+    });
+
+    it('a hundred lines reported before a case stops are all kept', async () => {
+      const { run, transport } = await started();
+      const lines = Array.from({ length: 100 }, (_, i) => `${i}\n`);
+      for (const line of lines) transport.emit(output(1, 'stdout', line));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const [execution] = await run;
+      expect(execution).toMatchObject({ timedOut: true, stdout: lines.join('') });
+      expect(execution.stdoutTruncated).toBeUndefined();
+    });
+
     it('keeps at most what a case keeps of a stream, cut between characters, and marks it', async () => {
       const { run, transport } = await started();
       transport.emit(output(1, 'stdout', 'a'));

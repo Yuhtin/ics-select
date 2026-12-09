@@ -90,7 +90,7 @@ function CaseDiagnostics({
             Execution was stopped after {CASE_TIME_LIMIT_MS / 1000} seconds.
           </p>
           <p data-testid="partial-output-note" className="mt-1 font-sans text-xs text-fg-mute">
-            Output printed just before the limit may not be shown.
+            Some of the output may be missing.
           </p>
         </>
       )}

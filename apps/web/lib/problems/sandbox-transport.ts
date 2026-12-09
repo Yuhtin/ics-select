@@ -28,8 +28,11 @@ export type OutputStream = 'stdout' | 'stderr';
 /** Sandbox -> page. */
 export type SandboxMessage =
   | { type: 'ready' }
-  /** Text the running case wrote since the last message of its kind. */
-  | { type: 'output'; id: number; stream: OutputStream; text: string }
+  /**
+   * Text the running case wrote since the last message of its kind. `full`
+   * says the stream reached its limit: the case wrote more than is kept.
+   */
+  | { type: 'output'; id: number; stream: OutputStream; text: string; full?: boolean }
   | { type: 'init-error'; message: string }
   | { type: 'worker-error'; message: string }
   | {
@@ -156,7 +159,8 @@ export function readSandboxMessage(value: unknown): SandboxMessage | null {
   if (!isSandboxEnvelope(value)) return null;
   if (value.type === 'output') {
     // A piece is never longer than a stream can be; the runner adds the pieces up.
-    return { type: 'output', id: value.id, stream: value.stream, text: withinOutputLimit(value.text).text };
+    const { text, cut } = withinOutputLimit(value.text);
+    return { type: 'output', id: value.id, stream: value.stream, text, full: value.full === true || cut };
   }
   if (value.type !== 'result') return value;
   return readResult(describeResult(value));

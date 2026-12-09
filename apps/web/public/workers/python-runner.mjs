@@ -9,7 +9,8 @@
 //   in : { id, code, functionName, args, constraints }
 //   out: { type: 'ready' }
 //        { type: 'init-error', message }
-//        { type: 'output', id, stream, text }   what the running case wrote since the last one
+//        { type: 'output', id, stream, text, full }   what the running case wrote since the
+//          last one; full says the stream keeps no more text
 //        { type: 'result', id, ok, actual, error, violation, stdout, stderr,
 //          stdoutTruncated, stderrTruncated, outputUnavailable, line, trace, elapsedMs, fatal }
 
@@ -22,8 +23,8 @@ let runningId = null;
 const runCase = (async () => {
   const { loadPyodide } = await import(`${PYODIDE_INDEX_URL}pyodide.mjs`);
   return installDriver(await loadPyodide({ indexURL: PYODIDE_INDEX_URL }), {
-    onOutput: (stream, text) => {
-      if (runningId !== null) self.postMessage({ type: 'output', id: runningId, stream, text });
+    onOutput: (stream, text, full) => {
+      if (runningId !== null) self.postMessage({ type: 'output', id: runningId, stream, text, full: full === true });
     },
   });
 })();

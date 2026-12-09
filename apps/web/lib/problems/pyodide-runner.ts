@@ -162,7 +162,7 @@ export class PyodideRunner implements CodeRunner {
         if (!written || written.truncated) return;
         const { text, cut } = withinOutputLimit(written.text + message.text);
         written.text = text;
-        written.truncated = cut;
+        written.truncated = cut || message.full === true;
         return;
       }
       case 'init-error':

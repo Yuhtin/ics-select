@@ -150,13 +150,21 @@ describe('readSandboxMessage: what describes a result', () => {
 describe('readSandboxMessage: output of a running case', () => {
   it('delivers a piece of a stream', () => {
     expect(readSandboxMessage({ type: 'output', id: 3, stream: 'stderr', text: 'warn\n', other: 1 })).toEqual({
-      type: 'output', id: 3, stream: 'stderr', text: 'warn\n',
+      type: 'output', id: 3, stream: 'stderr', text: 'warn\n', full: false,
     });
+  });
+
+  it('delivers the mark of a stream that is full, and only a true one', () => {
+    const piece = { type: 'output', id: 3, stream: 'stdout', text: '' };
+    expect(readSandboxMessage({ ...piece, full: true })).toEqual({ ...piece, full: true });
+    expect(readSandboxMessage({ ...piece, full: 'yes' })).toEqual({ ...piece, full: false });
+    expect(readSandboxMessage({ ...piece, full: 1 })).toEqual({ ...piece, full: false });
   });
 
   it('cuts a piece longer than a stream can be', () => {
     const message = readSandboxMessage({ type: 'output', id: 3, stream: 'stdout', text: 'x'.repeat(CASE_OUTPUT_MAX_LENGTH * 3) });
     expect((message as { text: string }).text).toHaveLength(CASE_OUTPUT_MAX_LENGTH);
+    expect((message as { full: boolean }).full).toBe(true);
   });
 });
 

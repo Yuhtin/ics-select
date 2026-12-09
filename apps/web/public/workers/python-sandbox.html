@@ -12,6 +12,11 @@
       //
       // page -> here : { type: 'run', id, code, functionName, args, constraints }
       // here -> page : whatever the worker posts, plus { type: 'worker-error', message }
+      //
+      // The worker posts what a case writes one line at a time. Those pieces
+      // are joined here and passed on at most every OUTPUT_DELAY_MS, and
+      // always before any other message, so the page gets few messages and
+      // none of them late.
 
       // location.origin is opaque here; the document URL still names the app.
       const APP_ORIGIN = new URL(location.href).origin;
@@ -26,8 +31,51 @@
       });`;
       const worker = new Worker(`data:text/javascript,${encodeURIComponent(bootstrap)}`, { type: 'module' });
 
-      worker.addEventListener('message', (event) => toPage(event.data));
+      const OUTPUT_DELAY_MS = 50;
+      // Pieces are passed on at once past this many characters waiting.
+      const OUTPUT_WAITING_MAX = 65536;
+      // What waits to be passed on: one entry per case and stream, in order of arrival.
+      const waiting = new Map();
+      let waitingLength = 0;
+      let timer = null;
+
+      const passOutput = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        for (const message of waiting.values()) toPage(message);
+        waiting.clear();
+        waitingLength = 0;
+      };
+
+      const isOutput = (m) =>
+        typeof m === 'object' &&
+        m !== null &&
+        m.type === 'output' &&
+        Number.isInteger(m.id) &&
+        (m.stream === 'stdout' || m.stream === 'stderr') &&
+        typeof m.text === 'string';
+
+      worker.addEventListener('message', (event) => {
+        const message = event.data;
+        if (!isOutput(message)) {
+          passOutput();
+          toPage(message);
+          return;
+        }
+        const key = `${message.id}:${message.stream}`;
+        const held = waiting.get(key);
+        if (held) {
+          held.text += message.text;
+          held.full = held.full || message.full === true;
+        } else {
+          waiting.set(key, { type: 'output', id: message.id, stream: message.stream, text: message.text, full: message.full === true });
+        }
+        waitingLength += message.text.length;
+        if (waitingLength > OUTPUT_WAITING_MAX) passOutput();
+        else if (timer === null) timer = setTimeout(passOutput, OUTPUT_DELAY_MS);
+      });
       worker.addEventListener('error', (event) => {
+        passOutput();
         toPage({ type: 'worker-error', message: event.message || 'The Python worker could not start.' });
       });
 
