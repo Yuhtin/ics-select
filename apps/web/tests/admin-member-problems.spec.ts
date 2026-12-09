@@ -77,30 +77,33 @@ const TWO_SUM_CODE = [
 ].join('\n');
 
 // Code whose text looks like markup: it has to be shown, never interpreted.
-const MARKUP_CODE = 'def f(s):\n    return "<img src=x onerror=window.__ran=1><script>window.__ran=1</script>" != s\n';
+// It also carries a direction-override character.
+const MARKUP_CODE = 'def f(s):\n    return "<img src=x onerror=window.__ran=1><script>window.__ran=1</script>" != s  # \u202e\n';
 
 const code = (submissionId: string, ordinal: number, verdict: string, createdAt: string) => ({ submissionId, ordinal, verdict, createdAt });
 
 const HASH_MAP = {
   topicId: 't1', label: 'Hash Map', selfStudyMinutes: 250, plannedMinutes: 290, problemSeconds: 11340,
+  includesEarlierTime: true,
   attempted: 4, solved: 3, firstTryPct: 67, medianSolveSeconds: 1080, unmeasured: 1, sawSolutionFirst: 1, reading: 'STUDY_CONFIRMED',
   items: [
     { planItemId: 'pi1', title: 'Vídeo: tabelas hash do zero', minutes: 45, outcome: 'DONE_EASY' },
     { planItemId: 'pi2', title: 'Artigo: colisões', minutes: 30, outcome: 'DONE_HARD' },
     { planItemId: 'pi3', title: 'Vídeo: contagem', minutes: 40, outcome: 'DOUBTS' },
+    { planItemId: 'pi5', title: 'Livro: dicionários', minutes: 70, outcome: 'SKIPPED' },
     { planItemId: 'pi4', title: 'Artigo: LRU por dentro', minutes: 40, outcome: 'PENDING' },
   ],
   problems: [
-    { slug: 'group-anagrams', title: 'Group Anagrams', submissions: 3, activeSeconds: 1500, activeSecondsAtFirstSolve: 1320, result: 'SOLVED', code: code('sub-ga-3', 3, 'ACCEPTED', '2026-11-12T16:22:00.000Z') },
-    { slug: 'min-window', title: 'Minimum Window Substring', submissions: 4, activeSeconds: 3300, activeSecondsAtFirstSolve: null, result: 'NOT_SOLVED', code: code('sub-mw-4', 4, 'WRONG_ANSWER', '2026-12-01T16:00:00.000Z') },
-    { slug: 'top-k', title: 'Top K Frequent', submissions: 0, activeSeconds: 600, activeSecondsAtFirstSolve: null, result: 'NO_SUBMISSION', code: null },
-    { slug: 'two-sum', title: 'Two Sum', submissions: 2, activeSeconds: 420, activeSecondsAtFirstSolve: 360, result: 'FIRST_TRY', code: code('sub-ts-1', 1, 'ACCEPTED', '2026-11-05T16:00:00.000Z') },
-    { slug: 'subarray-sum', title: 'Subarray Sum = K', submissions: 5, activeSeconds: 2880, activeSecondsAtFirstSolve: null, result: 'AFTER_SOLUTION', code: code('sub-ss-5', 5, 'ACCEPTED', '2026-11-20T16:00:00.000Z') },
+    { includesEarlierTime: false, slug: 'group-anagrams', title: 'Group Anagrams', submissions: 3, activeSeconds: 1500, activeSecondsAtFirstSolve: 1320, result: 'SOLVED', code: code('sub-ga-3', 3, 'ACCEPTED', '2026-11-12T16:22:00.000Z') },
+    { includesEarlierTime: true, slug: 'min-window', title: 'Minimum Window Substring', submissions: 4, activeSeconds: 3300, activeSecondsAtFirstSolve: null, result: 'NOT_SOLVED', code: code('sub-mw-4', 4, 'WRONG_ANSWER', '2026-12-01T16:00:00.000Z') },
+    { includesEarlierTime: false, slug: 'top-k', title: 'Top K Frequent', submissions: 0, activeSeconds: 600, activeSecondsAtFirstSolve: null, result: 'NO_SUBMISSION', code: null },
+    { includesEarlierTime: false, slug: 'two-sum', title: 'Two Sum', submissions: 2, activeSeconds: 420, activeSecondsAtFirstSolve: 360, result: 'FIRST_TRY', code: code('sub-ts-1', 1, 'ACCEPTED', '2026-11-05T16:00:00.000Z') },
+    { includesEarlierTime: false, slug: 'subarray-sum', title: 'Subarray Sum = K', submissions: 5, activeSeconds: 2880, activeSecondsAtFirstSolve: null, result: 'AFTER_SOLUTION', code: code('sub-ss-5', 5, 'ACCEPTED', '2026-11-20T16:00:00.000Z') },
   ],
 };
 
 const topic = (topicId: string, label: string, over: object) => ({
-  topicId, label, selfStudyMinutes: 0, plannedMinutes: 0, problemSeconds: 0, attempted: 0, solved: 0, firstTryPct: null,
+  topicId, label, selfStudyMinutes: 0, plannedMinutes: 0, problemSeconds: 0, includesEarlierTime: false, attempted: 0, solved: 0, firstTryPct: null,
   medianSolveSeconds: null, unmeasured: 0, sawSolutionFirst: 0, reading: null, items: [], problems: [], ...over,
 });
 
@@ -126,7 +129,11 @@ const SECTION = {
     topic('t6', 'Heap', { selfStudyMinutes: 120, reading: 'DID_NOT_PRACTICE' }),
   ],
   studiedTopicsWithoutProblems: 2,
+  problemsWithoutTopic: 1,
 };
+
+/** The same section as the 7-day range answers it: no topic has a reading. */
+const SECTION_7D = { ...SECTION, topics: SECTION.topics.map((t) => ({ ...t, reading: null })) };
 
 type SectionMock = typeof SECTION | { status: number };
 
@@ -222,15 +229,22 @@ test.describe('admin member page: Problems section', () => {
     await expect(topics.getByRole('columnheader', { name: 'Completed self-study' })).toHaveAttribute('title', /positive outcome/);
 
     const hash = topicRow(page, 'Hash Map');
-    await expect(hash.getByRole('cell')).toHaveText(['4h10', '3h09', '7h19', '3 of 4', '67%', '18 min', '1', 'Study confirmed']);
+    // Reading is the first column after the topic. The time on problems is marked: part of it is from before the cycle.
+    await expect(hash.getByRole('cell')).toHaveText(['Study confirmed', '4h10', '3h09*', '7h19', '3 of 4', '67%', '18 min', '1']);
+    await expect(hash.getByRole('cell').nth(2).locator('abbr')).toHaveAttribute('title', 'Includes time from before this cycle');
+    await expect(topics.getByRole('columnheader')).toHaveText([
+      'Topic', 'Reading', 'Completed self-study', 'Problems', 'Total hours', 'Solved', 'First try', 'Median time', 'Saw solution first',
+    ]);
     await expect(topicRow(page, 'Dynamic Programming')).toContainText('Hours without result');
     await expect(topicRow(page, 'Dynamic Programming').getByText('Hours without result')).toHaveClass(/text-outcome-stuck/);
     await expect(topicRow(page, 'Searching').getByText('Already knew it')).toHaveClass(/text-outcome-doubts/);
     await expect(topicRow(page, 'Sorting').getByText('Little study, stuck')).toHaveClass(/text-outcome-done-hard/);
     // Nothing attempted: the measures of the problems are dashes.
-    await expect(topicRow(page, 'Heap').getByRole('cell')).toHaveText(['2h00', '0h00', '2h00', '0 of 0', '—', '—', '—', 'Did not practice']);
+    await expect(topicRow(page, 'Heap').getByRole('cell')).toHaveText(['Did not practice', '2h00', '0h00', '2h00', '0 of 0', '—', '—', '—']);
 
     await expect(page.getByTestId('topics-without-problems')).toHaveText('2 studied topics have no problems here yet.');
+    await expect(page.getByTestId('problems-without-topic')).toHaveText('1 problem has no topic.');
+    await expect(page.getByTestId('readings-note')).toHaveCount(0);
     await expect(topics).toContainText('Self-reported by the member\'s browser');
     for (const label of ['Study confirmed', 'Hours without result', 'Already knew it', 'Little study, stuck', 'Did not practice']) {
       await expect(topics.getByRole('term').filter({ hasText: label })).toHaveCount(1);
@@ -253,23 +267,40 @@ test.describe('admin member page: Problems section', () => {
       /Vídeo: tabelas hash do zero\s*45 min\s*Nailed it/,
       /Artigo: colisões\s*30 min\s*Got it \(hard\)/,
       /Vídeo: contagem\s*40 min\s*Had doubts/,
+      /Livro: dicionários\s*70 min\s*Skipped/,
       /Artigo: LRU por dentro\s*40 min\s*Not yet/,
     ]);
     await expect(study).toContainText('Plan items that are themselves a problem are on the problems side.');
+    // A skipped item: its own colour, and its minutes muted.
+    const skipped = study.getByRole('row').filter({ hasText: 'Livro: dicionários' });
+    await expect(skipped.getByText('Skipped', { exact: true })).toHaveClass(/text-outcome-skipped/);
+    await expect(skipped.getByText('70 min')).toHaveClass(/text-fg-mute/);
+    await expect(study.getByRole('row').filter({ hasText: 'Vídeo: contagem' }).getByText('40 min')).not.toHaveClass(/text-fg-mute/);
 
     const problems = detail.getByRole('region', { name: 'Problems' });
     await expect(problems).toContainText('3 solved of 4 · 3h09');
     await expect(page.getByTestId('topic-problem-row')).toHaveText([
       /Group Anagrams\s*3\s*22 min\s*Solved\s*View code/,
-      /Minimum Window Substring\s*4\s*55 min\s*Not solved\s*View code/,
+      /Minimum Window Substring\s*4\s*55 min\*\s*Not solved\s*View code/,
       /Top K Frequent\s*0\s*10 min\s*No submission\s*$/,
       /Two Sum\s*2\s*6 min\s*First try\s*View code/,
       // Solved with no measured time.
       /Subarray Sum = K\s*5\s*—\s*After solution\s*View code/,
     ]);
 
+    await expect(page.getByTestId('earlier-time-note')).toHaveText('* includes time from before this cycle');
+
     await toggle.click();
     await expect(page.getByTestId('topic-detail')).toHaveCount(0);
+  });
+
+  test('has no note about earlier time on a topic whose problems were all opened in the cycle', async ({ page }) => {
+    await setup(page, { ...SECTION, topics: [{ ...HASH_MAP, includesEarlierTime: false, problems: HASH_MAP.problems.map((x) => ({ ...x, includesEarlierTime: false })) }] });
+    await page.goto('/admin/member/u1');
+    await topicRow(page, 'Hash Map').getByRole('button', { name: 'Hash Map' }).click();
+    await expect(page.getByTestId('topic-detail')).toBeVisible();
+    await expect(page.getByTestId('earlier-time-note')).toHaveCount(0);
+    await expect(page.getByTestId('problems-topics').locator('abbr')).toHaveCount(0);
   });
 
   test('"View code" shows the submission the section names, as read-only highlighted text', async ({ page }) => {
@@ -309,7 +340,9 @@ test.describe('admin member page: Problems section', () => {
     expect(asked.submissions).toEqual(['/problems/two-sum/submissions/sub-ts-1', '/problems/min-window/submissions/sub-mw-4']);
     // Markup in the code is text: nothing of it becomes an element or runs.
     await expect(card.locator('.cm-content')).toContainText('<img src=x onerror=window.__ran=1><script>window.__ran=1</script>');
-    await expect(card.locator('.cm-content img, .cm-content script')).toHaveCount(0);
+    await expect(card.locator('.cm-content img:not(.cm-widgetBuffer), .cm-content script')).toHaveCount(0);
+    // The direction-override character is drawn as a visible mark.
+    await expect(card.locator('.cm-specialChar')).toHaveCount(1);
     expect(await page.evaluate(() => (window as unknown as { __ran?: number }).__ran)).toBeUndefined();
 
     await page.getByRole('button', { name: 'Hide code' }).click();
@@ -338,7 +371,7 @@ test.describe('admin member page: Problems section', () => {
   });
 
   test('says so when the code cannot be loaded, and loads it on a retry', async ({ page }) => {
-    await setup(page);
+    const asked = await setup(page);
     let fail = true;
     await page.route(new RegExp(`^${API_BASE}/problems/two-sum/submissions/sub-ts-1$`), (r) =>
       fail ? r.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'submission not found' } } }) : r.fallback(),
@@ -347,7 +380,13 @@ test.describe('admin member page: Problems section', () => {
     await topicRow(page, 'Hash Map').getByRole('button', { name: 'Hash Map' }).click();
     await page.getByTestId('topic-problem-row').filter({ hasText: 'Two Sum' }).getByRole('button', { name: 'View code' }).click();
     const card = page.getByTestId('submission-code');
-    await expect(card.getByRole('alert')).toContainText('Could not load the code.', { timeout: 20_000 });
+    // No silent retry: the failure is on screen after the one request.
+    await expect(card.getByRole('alert')).toContainText('Could not load the code.', { timeout: 3_000 });
+    let requests = 0;
+    page.on('request', (r) => { if (r.url().endsWith('/problems/two-sum/submissions/sub-ts-1')) requests += 1; });
+    await page.waitForTimeout(2_500);
+    expect(requests).toBe(0);
+    expect(asked.submissions).toEqual([]);
     fail = false;
     await card.getByRole('button', { name: 'Try again' }).click();
     await expect(card.locator('.cm-line').first()).toHaveText('def two_sum(nums: list[int], target: int) -> list[int]:');
@@ -391,16 +430,26 @@ test.describe('admin member page: Problems section', () => {
               hoursInvested: { ...SECTION.strip.hoursInvested, cohortMedianMinutes: null as unknown as number },
             },
           }
-        : SECTION,
+        : range === '7d' ? SECTION_7D : SECTION,
     );
     await page.goto('/admin/member/u1');
     await expect(page.getByTestId('problems-strip')).toContainText('Problems · this cycle');
     expect(asked.section).toEqual(['/admin/member/u1/problems?range=cycle']);
+    const topics = page.getByTestId('problems-topics');
+    await expect(topics.getByRole('columnheader', { name: 'Problems' })).toHaveAttribute('title', 'Active time on the problems of the topic');
 
     await page.getByRole('button', { name: '7d', exact: true }).click();
     await expect(page.getByTestId('problems-strip')).toContainText('Problems · last 7 days');
-    await expect(page.getByTestId('problems-time-note')).toHaveText('Time on problems has no daily history: it is shown as the cycle total.');
+    await expect(page.getByTestId('problems-time-note')).toHaveText('Problems hours: time on problems touched in the last 7 days.');
     expect(asked.section.at(-1)).toBe('/admin/member/u1/problems?range=7d');
+    // Seven days have no readings: a line says so in place of the legend, and no count of topics that need attention.
+    await expect(page.getByTestId('readings-note')).toHaveText('Readings use the whole cycle');
+    await expect(topics.getByText('How to read')).toHaveCount(0);
+    await expect(topics.getByRole('term')).toHaveCount(0);
+    await expect(topics).toContainText('6 topics in the last 7 days');
+    await expect(topics).not.toContainText('need attention');
+    await expect(topicRow(page, 'Hash Map').getByRole('cell').first()).toHaveText('—');
+    await expect(topics.getByRole('columnheader', { name: 'Problems' })).toHaveAttribute('title', /touched in the last 7 days/);
 
     // No cohort across cycles: an em dash under each value, and no "vs cohort" caption.
     await page.getByRole('button', { name: 'All', exact: true }).click();
@@ -414,32 +463,89 @@ test.describe('admin member page: Problems section', () => {
     expect(asked.section.at(-1)).toBe('/admin/member/u1/problems?range=all');
   });
 
-  for (const width of [1440, 768]) {
-    test(`keeps the page from scrolling sideways at ${width}px, with a topic and its code open`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await setup(page);
-      await page.goto('/admin/member/u1');
-      await topicRow(page, 'Hash Map').getByRole('button', { name: 'Hash Map' }).click();
-      await page.getByTestId('topic-problem-row').filter({ hasText: 'Two Sum' }).getByRole('button', { name: 'View code' }).click();
-      await expect(page.getByTestId('submission-code').locator('.cm-line').first()).toBeVisible();
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow).toBeLessThanOrEqual(0);
-      // The open topic fits the visible width: its first title is on screen.
-      const title = await page.getByTestId('topic-detail').getByText('Vídeo: tabelas hash do zero').boundingBox();
-      expect(title!.x).toBeGreaterThanOrEqual(0);
-      expect(title!.x + title!.width).toBeLessThanOrEqual(width);
-      // Each line number sits on its line, once the code is on screen.
-      await page.getByTestId('code-viewer').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await expect
-        .poll(() =>
-          page.getByTestId('code-viewer').evaluate((el) => {
-            const tops = (selector: string) => Array.from(el.querySelectorAll(selector)).map((n) => n.getBoundingClientRect().top);
-            const numbers = tops('.cm-lineNumbers .cm-gutterElement').slice(1);
-            const lines = tops('.cm-line');
-            return numbers.length === lines.length ? Math.max(...lines.map((top, i) => Math.abs(top - numbers[i]))) : -1;
-          }),
-        )
-        .toBeLessThanOrEqual(2);
+  test('keeps the section on screen while a change of range loads', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let requested = false;
+    await setup(page);
+    await page.route(new RegExp(`^${API_BASE}/admin/member/[^/]+/problems\\?.*range=7d`), async (r) => {
+      requested = true;
+      await held;
+      await r.fulfill({ json: { ...SECTION_7D, range: '7d' } });
     });
+    await page.goto('/admin/member/u1');
+    await expect(section(page)).toBeVisible();
+    const below = page.getByText('Raw data & member retrospective');
+    const before = (await below.boundingBox())!.y;
+
+    await page.getByRole('button', { name: '7d', exact: true }).click();
+    // The answer has not arrived: the section is still there, with the cycle's values, and nothing below moved.
+    await expect.poll(() => requested).toBe(true);
+    await expect(section(page)).toBeVisible();
+    await expect(page.getByTestId('problems-strip')).toContainText('Problems · this cycle');
+    expect((await below.boundingBox())!.y).toBe(before);
+
+    release();
+    await expect(page.getByTestId('problems-strip')).toContainText('Problems · last 7 days');
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [768, 980, 1280, 1440]) {
+      test(`shows topic and reading without scrolling at ${width}px in ${theme}, with a topic and its code open`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.addInitScript((value) => localStorage.setItem('ics-theme', value), theme);
+        await setup(page);
+        await page.goto('/admin/member/u1');
+        await expect(section(page)).toBeVisible();
+
+        // The reading of every topic is on screen as the page loads.
+        for (const label of ['Study confirmed', 'Hours without result', 'Little study, stuck']) {
+          const pill = (await page.getByTestId('problems-topic-row').getByText(label, { exact: true }).first().boundingBox())!;
+          expect(pill.x).toBeGreaterThanOrEqual(0);
+          expect(pill.x + pill.width).toBeLessThanOrEqual(width);
+        }
+
+        // Scrolled to its far side, the table keeps the topic column in place, over the cells that pass under it.
+        const name = topicRow(page, 'Dynamic Programming').getByRole('rowheader');
+        const left = (await name.boundingBox())!.x;
+        const scrolled = await name.evaluate((el) => {
+          let scroller = el.parentElement;
+          while (scroller && getComputedStyle(scroller).overflowX !== 'auto') scroller = scroller.parentElement;
+          scroller!.scrollLeft = scroller!.scrollWidth;
+          return scroller!.scrollLeft;
+        });
+        expect((await name.boundingBox())!.x).toBe(left);
+        if (width < 1148) expect(scrolled).toBeGreaterThan(0);
+        const paint = await name.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return { background: cs.backgroundColor, rule: cs.borderRightWidth, position: cs.position };
+        });
+        expect(paint.position).toBe('sticky');
+        expect(paint.rule).toBe('1px');
+        expect(paint.background).not.toMatch(/rgba\(.*, 0\)$|transparent/);
+
+        await topicRow(page, 'Hash Map').getByRole('button', { name: 'Hash Map' }).click();
+        await page.getByTestId('topic-problem-row').filter({ hasText: 'Two Sum' }).getByRole('button', { name: 'View code' }).click();
+        await expect(page.getByTestId('submission-code').locator('.cm-line').first()).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+        // The open topic fits the visible width: its first title is on screen.
+        const title = await page.getByTestId('topic-detail').getByText('Vídeo: tabelas hash do zero').boundingBox();
+        expect(title!.x).toBeGreaterThanOrEqual(0);
+        expect(title!.x + title!.width).toBeLessThanOrEqual(width);
+        // Each line number sits on its line, once the code is on screen.
+        await page.getByTestId('code-viewer').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await expect
+          .poll(() =>
+            page.getByTestId('code-viewer').evaluate((el) => {
+              const tops = (selector: string) => Array.from(el.querySelectorAll(selector)).map((n) => n.getBoundingClientRect().top);
+              const numbers = tops('.cm-lineNumbers .cm-gutterElement').slice(1);
+              const lines = tops('.cm-line');
+              return numbers.length === lines.length ? Math.max(...lines.map((top, i) => Math.abs(top - numbers[i]))) : -1;
+            }),
+          )
+          .toBeLessThanOrEqual(2);
+      });
+    }
   }
 });
