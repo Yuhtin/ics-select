@@ -41,8 +41,9 @@ export type ProblemLanguage = (typeof PROBLEM_LANGUAGES)[number];
 // code that never finishes, not to tell complexity classes apart.
 export const CASE_TIME_LIMIT_MS = 10_000;
 
-// Most characters a case keeps of each output stream. The runner stops
-// keeping text past it and marks the stream as truncated.
+// Most UTF-16 code units a case keeps of each output stream. The runner
+// stops keeping text past it, cutting between characters, and marks the
+// stream as truncated.
 export const CASE_OUTPUT_MAX_LENGTH = 20_000;
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -132,6 +133,8 @@ export interface CaseOutput {
   /** Whether a stream was cut at CASE_OUTPUT_MAX_LENGTH. */
   stdoutTruncated?: boolean;
   stderrTruncated?: boolean;
+  /** True when what the case wrote could not be read back; both streams are then empty. */
+  outputUnavailable?: boolean;
   /** Line of the member's code the error or the broken rule points at. */
   errorLine?: number | null;
   /** The calls in the member's code that led to the error, outermost first. */
@@ -301,6 +304,7 @@ export function caseOutput(ex: CaseOutput | undefined): CaseOutput {
     ...(ex?.stderr && { stderr: ex.stderr }),
     ...(ex?.stdoutTruncated && { stdoutTruncated: true }),
     ...(ex?.stderrTruncated && { stderrTruncated: true }),
+    ...(ex?.outputUnavailable && { outputUnavailable: true }),
     ...(typeof ex?.errorLine === 'number' && { errorLine: ex.errorLine }),
     ...(ex?.errorTrace?.length && { errorTrace: ex.errorTrace }),
   };
