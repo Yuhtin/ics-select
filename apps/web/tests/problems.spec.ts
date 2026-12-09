@@ -52,7 +52,10 @@ const battery = [
   { args: [[0, 4, 3, 0], 0], expected: [0, 3] },
 ];
 
-type FailedCase = { index: number; args: unknown[]; expected: unknown; actual: unknown; actualOmitted: boolean; error: string | null };
+type FailedCase = {
+  index: number; args: unknown[] | null; expected: unknown; caseOmitted: boolean;
+  actual: unknown; actualOmitted: boolean; error: string | null;
+};
 type StoredSubmission = {
   id: string; language: string; code: string; verdict: string; passed: number; total: number;
   failedCase: FailedCase | null; elapsedMs: number; evaluatedBy: string; verified: boolean; createdAt: string;
@@ -67,20 +70,41 @@ const summary = ({ id, language, verdict, passed, total, elapsedMs, createdAt }:
   id, language, verdict, passed, total, elapsedMs, createdAt,
 });
 
-async function mockProblemPage(page: Page, options: { submissions?: StoredSubmission[]; failSave?: boolean } = {}) {
+type MockOptions = {
+  submissions?: StoredSubmission[];
+  /** Every save answers 500. */
+  failSave?: boolean;
+  /** How many saves answer 400 BATTERY_MISMATCH before one is accepted. */
+  batteryMismatches?: number;
+  /** Every save answers 429. */
+  rateLimited?: boolean;
+  /** The API reports the failing case as too large to display. */
+  omitCase?: boolean;
+};
+
+async function mockProblemPage(page: Page, options: MockOptions = {}) {
+  let mismatchesLeft = options.batteryMismatches ?? 0;
   // In-memory stand-in for the submissions API, newest first.
   const submissions = [...(options.submissions ?? [])];
   await page.addInitScript(() => {
     localStorage.setItem('ics_access_token', 'problems-token');
-    type Execution = { actual: unknown; stdout: string; error: string | null; timedOut: boolean; elapsedMs: number };
+    type Execution = {
+      actual: unknown; stdout: string; error: string | null; timedOut: boolean; elapsedMs: number; aborted?: boolean;
+    };
     const ok = (actual: unknown): Execution => ({ actual, stdout: '', error: null, timedOut: false, elapsedMs: 1 });
     const answers: Record<string, unknown> = {
       '[[2,7,11,15],9]': [0, 1], '[[3,2,4],6]': [1, 2], '[[3,3],6]': [0, 1],
       '[[-1,-2,-3,-4,-5],-8]': [2, 4], '[[0,4,3,0],0]': [0, 3],
     };
-    const w = window as unknown as { __icsCodeRunner: unknown; __runRequests: unknown[]; __executedCases: number };
+    const w = window as unknown as {
+      __icsCodeRunner: unknown; __runRequests: unknown[]; __executedCases: number; __disposed: number;
+    };
     w.__runRequests = [];
     w.__executedCases = 0;
+    w.__disposed = 0;
+    // Settles a case that is still running when the runner is released.
+    let stopPending: (() => void) | null = null;
+    const aborted = (error: string): Execution => ({ ...ok(null), error, aborted: true });
     const execute = (code: string, args: unknown[], constraints?: { forbidden?: { message: string }[] }): Execution => {
       // Stands in for the driver's checks: a rule broken in the code fails
       // the case before it runs; a changed argument fails it after.
@@ -90,6 +114,9 @@ async function mockProblemPage(page: Page, options: { submissions?: StoredSubmis
       if (constraints && code.includes('nums.sort()') && JSON.stringify(args) !== '[[2,7,11,15],9]') {
         return { ...ok(null), violation: "This problem does not allow modifying the argument 'nums'." } as Execution;
       }
+      if (code.includes('# worker crash')) return aborted('The Python worker stopped unexpectedly.');
+      if (code.includes('# unreadable')) return aborted('The returned value is too large or too deeply nested to be checked.');
+      if (code.includes('# long output')) return ok(Array.from({ length: 500 }, (_, i) => i));
       if (code.includes('while True')) return { ...ok(null), timedOut: true, elapsedMs: 10_000 };
       if (code.includes('raise')) return { ...ok(null), error: 'ValueError: boom (line 2)' };
       if (code.includes('# correct')) return ok(answers[JSON.stringify(args)]);
@@ -108,13 +135,23 @@ async function mockProblemPage(page: Page, options: { submissions?: StoredSubmis
         w.__runRequests.push(plain);
         const executions: Execution[] = [];
         for (const [index, c] of request.cases.entries()) {
-          const execution = execute(request.code, c.args, request.problem.constraints);
+          // A case that never finishes on its own: it ends when the runner is released.
+          const execution = request.code.includes('# hangs')
+            ? await new Promise<Execution>((resolve) => {
+                stopPending = () => resolve(aborted('The run was stopped.'));
+              })
+            : execute(request.code, c.args, request.problem.constraints);
           // A case refused for a forbidden construct was never executed.
           if (!(execution as { violation?: string }).violation?.includes('(line')) w.__executedCases += 1;
           executions.push(execution);
           if (execution.timedOut || execution.error !== null || stopWhen?.(execution, index)) break;
         }
         return executions;
+      },
+      dispose() {
+        w.__disposed += 1;
+        stopPending?.();
+        stopPending = null;
       },
     };
   });
@@ -132,9 +169,24 @@ async function mockProblemPage(page: Page, options: { submissions?: StoredSubmis
       if (options.failSave) {
         return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'boom' } } });
       }
-      // Like the API, the stored failing case takes its input and expected output from the battery.
+      if (options.rateLimited) {
+        return route.fulfill({
+          status: 429, json: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Try again in a moment.' } },
+        });
+      }
+      if (mismatchesLeft > 0) {
+        mismatchesLeft -= 1;
+        return route.fulfill({
+          status: 400,
+          json: { error: { code: 'BATTERY_MISMATCH', message: 'invalid body — total: expected 6 cases', details: { total: 6 } } },
+        });
+      }
+      // Like the API, the answer joins the reported failing case with its case from the battery.
       const body = req.postDataJSON() as Omit<StoredSubmission, 'failedCase'> & { failedCase: FailedCase | null };
-      const failedCase = body.failedCase && { ...body.failedCase, ...battery[body.failedCase.index] };
+      const shown = options.omitCase
+        ? { args: null, expected: null, caseOmitted: true }
+        : { ...battery[body.failedCase?.index ?? 0], caseOmitted: false };
+      const failedCase = body.failedCase && { ...body.failedCase, ...shown };
       const created = stored({ ...body, failedCase, id: `new-${submissions.length + 1}` });
       submissions.unshift(created);
       return route.fulfill({ status: 201, json: created });
@@ -420,7 +472,7 @@ test.describe('Submit', () => {
         stored({
           id: 's1', code: WRONG, verdict: 'WRONG_ANSWER', passed: 1, elapsedMs: 2,
           createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-          failedCase: { index: 1, ...battery[1], actual: [0, 1], actualOmitted: false, error: null },
+          failedCase: { index: 1, ...battery[1], caseOmitted: false, actual: [0, 1], actualOmitted: false, error: null },
         }),
       ],
     });
@@ -452,12 +504,14 @@ test.describe('Submit', () => {
     await expect(verdict(page)).toHaveText('Accepted');
   });
 
-  test('a stored verdict this page does not produce is listed and opened by name', async ({ page }) => {
+  test('a stored constraint violation is listed and opened with its rule message', async ({ page }) => {
     await mockProblemPage(page, {
       submissions: [
         stored({
           id: 's3', code: WRONG, verdict: 'CONSTRAINT_VIOLATED', passed: 1, elapsedMs: 2,
-          failedCase: { index: 1, ...battery[1], actual: null, actualOmitted: false, error: 'used a forbidden call' },
+          failedCase: {
+            index: 1, ...battery[1], caseOmitted: false, actual: null, actualOmitted: false, error: NO_DIVISION,
+          },
         }),
       ],
     });
@@ -465,7 +519,7 @@ test.describe('Submit', () => {
     await expect(historyRows(page).first()).toContainText('Constraint Violated');
     await historyRows(page).first().click();
     await expect(verdict(page)).toHaveText('Constraint Violated');
-    await expect(page.getByTestId('case-error')).toHaveText('used a forbidden call');
+    await expect(page.getByTestId('case-violation')).toHaveText(NO_DIVISION);
   });
 
   test('the verdict is still shown when the submission cannot be saved', async ({ page }) => {
@@ -491,5 +545,184 @@ test.describe('Submit', () => {
     await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeEnabled();
     expect(await executedCases(page)).toBe(0);
     expect(posted(requests)).toHaveLength(0);
+  });
+
+  test('Submit sends the problem constraints to the runner, and a violation is shown and stored', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum-constrained');
+    await submitCode(page, DIVIDES);
+
+    await expect(verdict(page)).toHaveText('Constraint Violated');
+    await expect(page.getByText('0/5 cases passed')).toBeVisible();
+    await expect(page.getByTestId('case-violation')).toHaveText(`${NO_DIVISION} (line 2)`);
+    // The refused case was never executed.
+    expect(await executedCases(page)).toBe(0);
+
+    const sent = await page.evaluate(
+      () => (window as unknown as { __runRequests: { problem: unknown; cases: unknown[] }[] }).__runRequests,
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0].problem).toEqual({ functionName: 'two_sum', params: problem.params, constraints: constrained.constraints });
+    expect(sent[0].cases).toHaveLength(battery.length);
+
+    expect(posted(requests)).toEqual([
+      {
+        language: 'python', code: DIVIDES, verdict: 'CONSTRAINT_VIOLATED', passed: 0, total: 5, elapsedMs: 1,
+        failedCase: { index: 0, actual: null, actualOmitted: false, error: `${NO_DIVISION} (line 2)` },
+      },
+    ]);
+    await expect(historyRows(page)).toHaveCount(1);
+    await expect(historyRows(page).first()).toHaveAttribute('data-verdict', 'CONSTRAINT_VIOLATED');
+  });
+
+  test('a protected argument changed on a hidden case is a violation on Submit', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum-constrained');
+    await submitCode(page, SORTS_INPUT);
+
+    await expect(verdict(page)).toHaveText('Constraint Violated');
+    await expect(page.getByTestId('case-violation')).toHaveText(NO_MUTATION);
+    expect(posted(requests)[0]).toMatchObject({
+      verdict: 'CONSTRAINT_VIOLATED', passed: 1, failedCase: { index: 1, error: NO_MUTATION },
+    });
+  });
+
+  test('leaving the page in the middle of a Submit stores nothing', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, 'def two_sum(nums, target):\n    pass  # hangs');
+    await expect(page.getByRole('button', { name: 'Submitting…' })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __runRequests: unknown[] }).__runRequests.length))
+      .toBe(1);
+
+    // Client-side navigation: the page is left, the app keeps running.
+    await page.getByRole('link', { name: 'Cohort' }).first().click();
+    await expect(page).toHaveURL(/\/me\/cohort$/);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __disposed: number }).__disposed))
+      .toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect(posted(requests)).toHaveLength(0);
+  });
+
+  test('a run the runner could not finish is reported and stores nothing', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+
+    await submitCode(page, 'def two_sum(nums, target):\n    pass  # worker crash');
+    await expect(page.getByRole('alert').filter({ hasText: 'The Python worker stopped unexpectedly.' })).toBeVisible();
+    await expect(verdict(page)).toHaveCount(0);
+
+    await submitCode(page, 'def two_sum(nums, target):\n    pass  # unreadable');
+    await expect(page.getByRole('alert').filter({ hasText: 'too large or too deeply nested' })).toBeVisible();
+    await expect(verdict(page)).toHaveCount(0);
+
+    expect(posted(requests)).toHaveLength(0);
+    await expect(historyRows(page)).toHaveCount(0);
+
+    // The same holds for Run, and the page stays usable.
+    await runCode(page, 'def two_sum(nums, target):\n    pass  # worker crash');
+    await expect(page.getByRole('alert').filter({ hasText: 'The Python worker stopped unexpectedly.' })).toBeVisible();
+    await submitCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+    expect(posted(requests)).toHaveLength(1);
+  });
+
+  test('a long output is shown truncated', async ({ page }) => {
+    await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, 'def two_sum(nums, target):\n    return list(range(500))  # long output');
+
+    await expect(verdict(page)).toHaveText('Wrong Answer');
+    const output = failedCase(page).locator('dd').last();
+    await expect(output).toContainText('[0, 1, 2, 3');
+    await expect(output).toContainText('… (truncated)');
+    expect((await output.innerText()).length).toBeLessThan(450);
+
+    // Run truncates the same way.
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(results(page).first()).toContainText('… (truncated)');
+  });
+
+  test('a failing case too large to display is said so instead of shown', async ({ page }) => {
+    await mockProblemPage(page, { omitCase: true });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, WRONG);
+
+    await expect(verdict(page)).toHaveText('Wrong Answer');
+    await expect(failedCase(page)).toContainText('Case 2');
+    await expect(failedCase(page)).toContainText('too large to display');
+    await expect(failedCase(page).getByText('Input', { exact: true })).toHaveCount(0);
+    await expect(failedCase(page).getByText('Expected', { exact: true })).toHaveCount(0);
+    await expect(failedCase(page)).toContainText('[0, 1]');
+  });
+
+  test('when the battery changed, the cases are loaded again and the code runs once more', async ({ page }) => {
+    const requests = await mockProblemPage(page, { batteryMismatches: 1 });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, CORRECT);
+
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(historyRows(page)).toHaveCount(1);
+    expect(posted(requests)).toHaveLength(2);
+    expect(requests.filter((r) => new URL(r.url()).pathname.endsWith('/cases'))).toHaveLength(2);
+    expect(await executedCases(page)).toBe(10);
+  });
+
+  test('a battery that keeps differing is retried once only', async ({ page }) => {
+    const requests = await mockProblemPage(page, { batteryMismatches: 99 });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, CORRECT);
+
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByRole('alert').filter({ hasText: 'could not be saved' })).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(posted(requests)).toHaveLength(2);
+    await expect(historyRows(page)).toHaveCount(0);
+  });
+
+  test('a rate-limited save shows the verdict and says the result was not saved', async ({ page }) => {
+    await mockProblemPage(page, { rateLimited: true });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, CORRECT);
+
+    await expect(verdict(page)).toHaveText('Accepted');
+    await expect(page.getByRole('alert').filter({ hasText: 'Too many requests.' })).toContainText('was not saved');
+    await expect(historyRows(page)).toHaveCount(0);
+  });
+
+  test('opening a past submission asks before replacing code that was not submitted', async ({ page }) => {
+    await mockProblemPage(page, { submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await editor(page).fill('def two_sum(nums, target):\n    return "draft"');
+
+    await historyRows(page).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Replace the code in the editor?');
+    await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(editor(page)).toContainText('"draft"');
+    await expect(verdict(page)).toHaveCount(0);
+
+    await historyRows(page).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Replace code' }).click();
+    await expect(editor(page)).toContainText('# correct');
+    await expect(verdict(page)).toHaveText('Accepted');
+
+    // Code that is in the history is replaced without asking.
+    await historyRows(page).first().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('code that was just submitted is replaced without asking', async ({ page }) => {
+    await mockProblemPage(page, { submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await submitCode(page, WRONG);
+    await expect(historyRows(page)).toHaveCount(2);
+
+    await historyRows(page).nth(1).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(editor(page)).toContainText('# correct');
   });
 });

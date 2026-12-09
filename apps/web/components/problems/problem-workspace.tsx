@@ -5,7 +5,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Loader2, Play, Send } from 'lucide-react';
 import {
+  BATTERY_MISMATCH_CODE,
   buildSubmissionInput,
+  describeFailedCase,
+  findAborted,
   judge,
   judgeCase,
   type JsonValue,
@@ -20,8 +23,10 @@ import {
   useSubmissions,
   type ProblemDto,
 } from '../../lib/queries/problems';
+import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
 import { Button } from '../ui/button';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
 import { ProblemStatement } from './problem-statement';
 import { RunResults } from './run-results';
@@ -50,8 +55,11 @@ type Case = { args: JsonValue[]; expected: JsonValue };
 /** What the Results section shows. */
 type ResultView =
   | { kind: 'run'; judgement: Judgement }
-  // `stored` is false when the result was judged but could not be saved.
-  | { kind: 'submission'; submission: SubmissionResultData; stored: boolean; fromHistory: boolean };
+  // `unsaved` says why a judged result was not saved; null when it was.
+  | { kind: 'submission'; submission: SubmissionResultData; unsaved: string | null; fromHistory: boolean };
+
+const UNSAVED = 'This result could not be saved to your submissions. Submit again to record it.';
+const NO_RESULT = 'The run ended before your code produced a result. Try again.';
 
 const IDLE_HINT = 'Run your code against the examples, or submit it to check every case.';
 const ACTIVITY_HINT: Record<Activity, string> = {
@@ -72,8 +80,20 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   const [runError, setRunError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  // A past submission waiting for the member to confirm replacing the editor's code.
+  const [pendingOpen, setPendingOpen] = useState<SubmissionSummary | null>(null);
+  // Code that already exists in the history: the last one submitted or opened.
+  const recorded = useRef<string | null>(null);
+  const mounted = useRef(true);
   const history = useSubmissions(problem.slug);
   const busy = activity !== null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const runner = getCodeRunner();
@@ -84,7 +104,12 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     return () => runner.dispose?.();
   }, []);
 
-  /** Executes `source` against `cases` in order, stopping at the first one that does not pass. */
+  /**
+   * Executes `source` against `cases` in order, stopping at the first one that
+   * does not pass. Throws when a case ended without a result of the member's
+   * code (the runner stopped, or the value could not be read): such a run has
+   * no verdict.
+   */
   const execute = async (source: string, cases: Case[]): Promise<Judgement> => {
     const executions = await getCodeRunner().run({
       code: source,
@@ -98,7 +123,12 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       // Nothing runs past the first case that does not pass.
       stopWhen: (execution, index) => judgeCase(cases[index].expected, execution, problem.comparison) !== 'PASSED',
     });
-    return judge(cases, executions, problem.comparison);
+    const aborted = findAborted(executions);
+    if (aborted) throw new Error(aborted.error ?? NO_RESULT);
+    const judgement = judge(cases, executions, problem.comparison);
+    // A failing case the runner never reported is not a result either.
+    if (judgement.failedIndex !== null && judgement.failedIndex >= executions.length) throw new Error(NO_RESULT);
+    return judgement;
   };
 
   const fail = (err: unknown, fallback: string) => {
@@ -120,33 +150,51 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     }
   };
 
+  /** Runs `source` against the full battery and stores the result. */
+  const judgeAndStore = async (source: string, retried: boolean): Promise<void> => {
+    const batteryKey = problemKeys.battery(problem.slug);
+    const { cases } = await queryClient.fetchQuery({
+      queryKey: batteryKey,
+      queryFn: () => fetchProblemBattery(problem.slug),
+      staleTime: BATTERY_STALE_MS,
+    });
+    const judgement = await execute(source, cases);
+    // Nothing is stored for a page the member has already left.
+    if (!mounted.current) return;
+    const input = buildSubmissionInput(source, problem.language, judgement);
+    try {
+      const stored = await createSubmission(problem.slug, input);
+      queryClient.setQueryData(problemKeys.submission(problem.slug, stored.id), stored);
+      recorded.current = source;
+      setOpenId(stored.id);
+      setView({ kind: 'submission', submission: stored, unsaved: null, fromHistory: false });
+      await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
+    } catch (err) {
+      const apiError = err instanceof ApiErrorResponse ? err : null;
+      if (!retried && apiError?.apiError?.code === BATTERY_MISMATCH_CODE) {
+        // The problem's cases changed since they were loaded: load them again and run once more.
+        queryClient.removeQueries({ queryKey: batteryKey, exact: true });
+        return judgeAndStore(source, true);
+      }
+      // The verdict is still shown; only the record is missing.
+      const failedCase = input.failedCase && describeFailedCase(input.failedCase, cases[input.failedCase.index]);
+      setOpenId(null);
+      setView({
+        kind: 'submission',
+        submission: { ...input, failedCase },
+        unsaved: apiError?.status === 429 ? `${apiError.message} This result was not saved.` : UNSAVED,
+        fromHistory: false,
+      });
+    }
+  };
+
   const submit = async () => {
     if (busy) return;
     setActivity('submit');
     setRunError(null);
     setOpenError(null);
-    const source = code.current;
     try {
-      const { cases } = await queryClient.fetchQuery({
-        queryKey: problemKeys.battery(problem.slug),
-        queryFn: () => fetchProblemBattery(problem.slug),
-        staleTime: BATTERY_STALE_MS,
-      });
-      const judgement = await execute(source, cases);
-      const input = buildSubmissionInput(source, problem.language, judgement);
-      try {
-        const stored = await createSubmission(problem.slug, input);
-        queryClient.setQueryData(problemKeys.submission(problem.slug, stored.id), stored);
-        setOpenId(stored.id);
-        setView({ kind: 'submission', submission: stored, stored: true, fromHistory: false });
-        await queryClient.invalidateQueries({ queryKey: problemKeys.submissions(problem.slug), exact: true });
-      } catch {
-        // The verdict is still shown; only the record is missing.
-        const failing = input.failedCase ? cases[input.failedCase.index] : undefined;
-        const failedCase = input.failedCase && failing ? { ...input.failedCase, ...failing } : null;
-        setOpenId(null);
-        setView({ kind: 'submission', submission: { ...input, failedCase }, stored: false, fromHistory: false });
-      }
+      await judgeAndStore(code.current, false);
     } catch (err) {
       fail(err, 'Could not submit your code.');
     } finally {
@@ -155,7 +203,7 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
   };
 
   /** Loads a past submission: its code goes to the editor, its result to the panel. */
-  const openSubmission = async (summary: SubmissionSummary) => {
+  const loadSubmission = async (summary: SubmissionSummary) => {
     if (busy) return;
     setActivity('open');
     setOpenError(null);
@@ -167,10 +215,11 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
         staleTime: Infinity,
       });
       code.current = submission.code;
+      recorded.current = submission.code;
       setEditorDoc((d) => ({ code: submission.code, revision: d.revision + 1 }));
       setOpenId(submission.id);
       setRunError(null);
-      setView({ kind: 'submission', submission, stored: true, fromHistory: true });
+      setView({ kind: 'submission', submission, unsaved: null, fromHistory: true });
     } catch {
       setOpenError('Could not open this submission.');
     } finally {
@@ -178,8 +227,30 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
     }
   };
 
+  /** Opening a submission replaces the editor's code; code that exists nowhere else is confirmed first. */
+  const openSubmission = (summary: SubmissionSummary) => {
+    if (busy) return;
+    const unrecorded = code.current !== problem.starterCode && code.current !== recorded.current;
+    if (unrecorded) setPendingOpen(summary);
+    else void loadSubmission(summary);
+  };
+
   return (
     <div className="space-y-8">
+      <ConfirmDialog
+        isOpen={pendingOpen !== null}
+        onClose={() => setPendingOpen(null)}
+        onConfirm={() => {
+          const summary = pendingOpen;
+          setPendingOpen(null);
+          if (summary) void loadSubmission(summary);
+        }}
+        title="Replace the code in the editor?"
+        description="The code you are writing has not been submitted. Opening this submission replaces it."
+        confirmLabel="Replace code"
+        cancelLabel="Keep editing"
+        confirmColor="primary"
+      />
       <StudioPageHeader
         eyebrow={['Problem', problem.difficulty && DIFFICULTY_LABEL[problem.difficulty]].filter(Boolean).join(' · ')}
         title={problem.title}
@@ -254,9 +325,9 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
                   <p className="font-sans text-sm text-fg-mute">Showing a past submission. Its code is in the editor.</p>
                 )}
                 <SubmissionResult problem={problem} submission={view.submission} />
-                {!view.stored && (
+                {view.unsaved && (
                   <p role="alert" className={`${ALERT} border-l-warn`}>
-                    This result could not be saved to your submissions. Submit again to record it.
+                    {view.unsaved}
                   </p>
                 )}
               </>
