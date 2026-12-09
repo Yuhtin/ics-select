@@ -88,6 +88,8 @@ type MockOptions = {
   progress?: Progress;
   /** How many solution requests answer 500 before one is served. */
   solutionFailures?: number;
+  /** Every record of the problem being opened answers 429. */
+  progressRateLimited?: boolean;
 };
 
 type Progress = { firstOpenedAt: string | null; solutionViewedAt: string | null; firstSolvedAt: string | null };
@@ -191,6 +193,11 @@ async function mockProblemPage(page: Page, options: MockOptions = {}) {
       return route.fulfill({ json: { hash: batteryHashOf(batteryLoads), cases: battery } });
     }
     if (/^\/problems\/[^/]+\/progress$/.test(path) && req.method() === 'POST') {
+      if (options.progressRateLimited) {
+        return route.fulfill({
+          status: 429, json: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Try again in a moment.' } },
+        });
+      }
       progress.firstOpenedAt ??= new Date().toISOString();
       return route.fulfill({ status: 201, json: progress });
     }
@@ -883,7 +890,7 @@ test.describe('Solution', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Show the solution before solving?');
     await expect(dialog).toContainText('is recorded');
-    await expect(dialog).toContainText('the program admin can see it');
+    await expect(dialog).toContainText('may be visible to the program admin');
     expect(solutionRequests(requests)).toHaveLength(0);
 
     await dialog.getByRole('button', { name: 'Show solution' }).click();
@@ -991,6 +998,46 @@ test.describe('Solution', () => {
     await expect(page.getByTestId('solution-explanation')).toContainText('<b data-testid="injected">x</b>');
     await expect(page.getByTestId('solution-explanation').locator('code')).toHaveText(['O(n)', 'O(n)']);
     await expect(page.getByTestId('injected')).toHaveCount(0);
+  });
+
+  test('a view recorded at the instant of the first accepted submission, or later, is labelled Solved', async ({ page }) => {
+    const instant = '2026-12-01T10:30:00.000Z';
+    const progress = { firstOpenedAt: '2026-12-01T10:00:00.000Z', solutionViewedAt: instant, firstSolvedAt: instant };
+    await mockProblemPage(page, { progress, submissions: [stored({ id: 's1' })] });
+    await page.goto('/me/problems/two-sum');
+    await expect(page.getByTestId('solved-status')).toHaveText('Solved');
+  });
+
+  test('the section cannot be opened while a Submit is running', async ({ page }) => {
+    const requests = await mockProblemPage(page);
+    await page.goto('/me/problems/two-sum');
+    await expect(solutionToggle(page)).toBeEnabled();
+    await submitCode(page, 'def two_sum(nums, target):\n    pass  # hangs');
+    await expect(page.getByRole('button', { name: 'Submitting…' })).toBeVisible();
+
+    await expect(solutionToggle(page)).toBeDisabled();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(solutionRequests(requests)).toHaveLength(0);
+  });
+
+  test('a rate-limited record of the open is sent once and the page stays usable', async ({ page }) => {
+    const requests = await mockProblemPage(page, { progressRateLimited: true });
+    await page.goto('/me/problems/two-sum');
+    await runCode(page, CORRECT);
+    await expect(verdict(page)).toHaveText('Accepted');
+
+    // Coming back to the window asks for nothing again.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(1500);
+    expect(requests.filter((r) => pathOf(r).endsWith('/progress'))).toHaveLength(1);
+
+    // With the progress unknown, the section asks before requesting the solution.
+    await solutionToggle(page).click();
+    await expect(page.getByRole('dialog')).toContainText('Show the solution before solving?');
+    expect(solutionRequests(requests)).toHaveLength(0);
   });
 
   test('a solution that cannot be loaded is reported and can be retried without asking again', async ({ page }) => {

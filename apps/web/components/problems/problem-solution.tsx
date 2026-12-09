@@ -17,6 +17,8 @@ interface ProblemSolutionProps {
   slug: string;
   /** The member's progress on the problem; undefined while it is unknown. */
   progress: ProblemProgressDto | undefined;
+  /** True while the section can be neither opened nor closed. */
+  disabled?: boolean;
 }
 
 /**
@@ -24,7 +26,7 @@ interface ProblemSolutionProps {
  * requested before that. A member who has neither solved the problem nor
  * opened the solution before confirms first: that first view is recorded.
  */
-export function ProblemSolution({ slug, progress }: ProblemSolutionProps) {
+export function ProblemSolution({ slug, progress, disabled = false }: ProblemSolutionProps) {
   const queryClient = useQueryClient();
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -50,7 +52,7 @@ export function ProblemSolution({ slug, progress }: ProblemSolutionProps) {
   };
 
   const toggle = () => {
-    if (loading) return;
+    if (loading || disabled) return;
     if (open) return setOpen(false);
     if (solution) return setOpen(true);
     // Opens directly once the problem is solved or the view is already recorded.
@@ -69,7 +71,7 @@ export function ProblemSolution({ slug, progress }: ProblemSolutionProps) {
           void load();
         }}
         title="Show the solution before solving?"
-        description="Opening the official solution before you have an accepted submission is recorded, once, and the program admin can see it."
+        description="Opening the official solution before you have an accepted submission is recorded, once, and may be visible to the program admin."
         confirmLabel="Show solution"
         cancelLabel="Keep trying"
         confirmColor="primary"
@@ -80,8 +82,9 @@ export function ProblemSolution({ slug, progress }: ProblemSolutionProps) {
           aria-expanded={open}
           aria-controls={panelId}
           aria-busy={loading}
+          disabled={disabled}
           onClick={toggle}
-          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-card px-4 py-2 text-left font-sans text-xs font-semibold uppercase tracking-label text-fg-mute transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-card px-4 py-2 text-left font-sans text-xs font-semibold uppercase tracking-label text-fg-mute transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
         >
           Solution
           {loading ? (

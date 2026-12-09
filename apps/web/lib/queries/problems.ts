@@ -92,7 +92,10 @@ export function useProblemProgress(slug: string) {
     queryFn: () => apiFetch<ProblemProgressDto>(`${path(slug)}/progress`, { method: 'POST' }),
     enabled: !!slug,
     staleTime: Infinity,
+    // One request per visit: an error answer, a 429 included, is not asked for again on its own.
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

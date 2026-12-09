@@ -25,10 +25,10 @@ import {
   useProblemProgress,
   useSubmissions,
   type ProblemDto,
-  type ProblemProgressDto,
 } from '../../lib/queries/problems';
 import { ApiErrorResponse } from '../../lib/api/client';
 import { getCodeRunner } from '../../lib/problems/code-runner';
+import { solvedLabel } from '../../lib/problems/progress';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StudioPageHeader } from '../member/studio-page-header';
@@ -99,13 +99,6 @@ const ACTIVITY_HINT: Record<Activity, string> = {
   submit: 'Running your code against every case…',
   open: 'Opening the submission…',
 };
-
-/** How the problem was solved, for the history's heading; null while it is not solved. */
-function solvedLabel(progress: ProblemProgressDto | undefined): string | null {
-  if (!progress?.firstSolvedAt) return null;
-  // A view is only ever recorded before the first accepted submission.
-  return progress.solutionViewedAt ? 'Solved after viewing the solution' : 'Solved';
-}
 
 const ALERT = 'rounded-card border border-border-token border-l-[3px] bg-surface p-4 font-sans text-sm text-fg-soft';
 
@@ -325,7 +318,8 @@ export function ProblemWorkspace({ problem }: { problem: ProblemDto }) {
       <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
         <div className="min-w-0 space-y-8">
           <ProblemStatement problem={problem} />
-          <ProblemSolution slug={problem.slug} progress={progress.data} />
+          {/* A Submit in flight may solve the problem, so the section waits for its result. */}
+          <ProblemSolution slug={problem.slug} progress={progress.data} disabled={activity === 'submit'} />
         </div>
 
         <div className="min-w-0 space-y-6">
