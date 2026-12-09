@@ -1,0 +1,34 @@
+import { formatProblemIssue, type ProblemIssue, type ProblemSeed } from './problem-seed';
+
+export type ValidationReport = { lines: string[]; ok: boolean };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The text `validate:problems` prints: one line per problem, then every error
+ * and every warning as `<slug>: <field>: <what is wrong>`. `ok` is false when
+ * there is at least one error; warnings alone leave it true.
+ */
+export function renderValidationReport(problems: readonly ProblemSeed[], issues: readonly ProblemIssue[]): ValidationReport {
+  const errors = issues.filter((i) => i.severity === 'error');
+  const warnings = issues.filter((i) => i.severity === 'warning');
+  const count = (list: readonly ProblemIssue[], slug: string) => list.filter((i) => i.slug === slug).length;
+
+  const lines = [`Validating ${plural(problems.length, 'problem')}...`];
+  for (const p of problems) {
+    const failed = count(errors, p.slug);
+    const warned = count(warnings, p.slug);
+    const shape = `${plural(p.examples.length, 'example')} + ${plural(p.battery.length, 'battery case')}`;
+    const notes = [failed ? plural(failed, 'error') : '', warned ? plural(warned, 'warning') : ''].filter(Boolean);
+    lines.push(`  ${failed ? 'FAIL' : 'ok  '} ${p.slug}: ${shape}${notes.length ? ` (${notes.join(', ')})` : ''}`);
+  }
+  if (errors.length) lines.push('', `Errors (${errors.length}):`, ...errors.map((i) => `  ${formatProblemIssue(i)}`));
+  if (warnings.length) lines.push('', `Warnings (${warnings.length}):`, ...warnings.map((i) => `  ${formatProblemIssue(i)}`));
+  lines.push(
+    '',
+    errors.length
+      ? `Invalid: ${plural(errors.length, 'error')}, ${plural(warnings.length, 'warning')}.`
+      : `Valid: ${plural(problems.length, 'problem')}, ${plural(warnings.length, 'warning')}.`,
+  );
+  return { lines, ok: errors.length === 0 };
+}
