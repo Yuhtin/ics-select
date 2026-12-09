@@ -1,5 +1,28 @@
 import type { ProblemSeed } from './types';
 
+// The official algorithm, used to derive the expected output of the generated case.
+function productExceptSelf(nums: number[]): number[] {
+  const answer = new Array<number>(nums.length).fill(1);
+  let prefix = 1;
+  for (let i = 0; i < nums.length; i++) {
+    answer[i] = prefix;
+    prefix *= nums[i];
+  }
+  let suffix = 1;
+  for (let i = nums.length - 1; i >= 0; i--) {
+    answer[i] *= suffix;
+    suffix *= nums[i];
+  }
+  // -0 and 0 are the same integer; JSON has only 0.
+  return answer.map((x) => x + 0);
+}
+
+// Largest allowed input: 10^5 elements, every third one -1, two 2s, the rest
+// 1, so every product stays within [-4, 4].
+const LARGE_INPUT = Array.from({ length: 100_000 }, (_, i) => (i % 3 === 0 ? -1 : 1));
+LARGE_INPUT[1_000] = 2;
+LARGE_INPUT[77_777] = 2;
+
 export const productOfArrayExceptSelf: ProblemSeed = {
   slug: 'product-of-array-except-self',
   title: 'Product of Array Except Self',
@@ -37,19 +60,34 @@ Consegue resolver usando apenas \`O(1)\` de espaço extra? A lista devolvida nã
         message: 'This problem does not allow the / and // operators.',
       },
       {
+        kind: 'operator',
+        names: ['Pow'],
+        message: 'This problem does not allow exponentiation.',
+      },
+      {
+        kind: 'call',
+        names: ['pow'],
+        message: 'This problem does not allow exponentiation.',
+      },
+      {
         kind: 'call',
         names: ['divmod', 'truediv', 'floordiv', 'itruediv', 'ifloordiv'],
         message: 'This problem does not allow division functions such as divmod().',
       },
       {
         kind: 'call',
-        names: ['eval', 'exec', 'compile', '__import__'],
-        message: 'This problem does not allow eval(), exec(), compile() or __import__().',
+        names: ['eval', 'exec', '__import__'],
+        message: 'This problem does not allow eval(), exec() or __import__().',
       },
       {
         kind: 'import',
         names: ['operator'],
         message: 'This problem does not allow the operator module.',
+      },
+      {
+        kind: 'import',
+        names: ['fractions', 'decimal'],
+        message: 'This problem does not allow the fractions and decimal modules.',
       },
       {
         kind: 'attribute',
@@ -114,5 +152,6 @@ Tempo \`O(n)\`: duas passadas. Espaço extra \`O(1)\`: duas variáveis, além da
     { args: [[2, 3, 5, 7, 11, 13]], expected: [15015, 10010, 6006, 4290, 2730, 2310] },
     { args: [[1, -1, 2, -2, 3, -3, 1, 1]], expected: [-36, 36, -18, 18, -12, 12, -36, -36] },
     { args: [[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]], expected: [524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288, 524288] },
+    { args: [LARGE_INPUT], expected: productExceptSelf(LARGE_INPUT) },
   ],
 };
