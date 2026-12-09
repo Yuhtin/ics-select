@@ -20,8 +20,8 @@ beforeAll(async () => {
   run = installDriver(await loadPyodide({ indexURL }));
 }, 60_000);
 
-// A case may take at most half of the product's per-case limit here.
-const CASE_TIME_BUDGET_MS = CASE_TIME_LIMIT_MS / 2;
+// A case may take at most a quarter of the product's per-case limit here.
+const CASE_TIME_BUDGET_MS = CASE_TIME_LIMIT_MS / 4;
 
 // One case, as the product runs it: the same driver, the same constraints
 // (`toDriverConstraints` is what the page's runner sends with every case).
@@ -33,8 +33,8 @@ const CASE_TIME_BUDGET_MS = CASE_TIME_LIMIT_MS / 2;
 // it times the driver call and one structured clone per hop the product
 // makes (two for the arguments, two for the result). The interpreter is the
 // same Pyodide build, under node's WebAssembly engine instead of a
-// browser's, on whatever machine runs the spec. The budget of half the limit
-// is what absorbs those differences.
+// browser's, on whatever machine runs the spec. The budget of a quarter of
+// the limit is what absorbs those differences.
 const execute = (code: string, problem: Problem, args: JsonValue[]): CaseExecution => {
   const started = performance.now();
   const received = structuredClone(structuredClone(args));
@@ -71,7 +71,7 @@ describe.each(PROBLEMS.map((p) => [p.slug, p] as const))('seeded problem %s', (_
     expect(judgement).toMatchObject({ verdict: 'ACCEPTED', passed: cases.length, total: cases.length });
   });
 
-  it('the official solution runs every case within half of the per-case time limit', () => {
+  it('the official solution runs every case within a quarter of the per-case time limit', () => {
     const slow = solve()
       .map((execution, index) => ({ case: label(index), elapsedMs: Math.round(execution.elapsedMs) }))
       .filter((c) => c.elapsedMs >= CASE_TIME_BUDGET_MS);
