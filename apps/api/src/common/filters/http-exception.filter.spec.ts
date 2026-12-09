@@ -4,6 +4,7 @@ import {
   HttpException,
   InternalServerErrorException,
   Logger,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
@@ -84,6 +85,31 @@ describe('HttpExceptionFilter', () => {
     const body = captured.body as { error: { code: string; details: { issues: unknown } } };
     expect(body.error.code).toBe('VALIDATION');
     expect(body.error.details.issues).toBeDefined();
+  });
+
+  it('maps the body parser\'s oversized-body error to 413 in the envelope', () => {
+    const { host, captured } = mockHost();
+    // Shape of the error raised by the JSON body parser.
+    const err = Object.assign(new Error('request entity too large'), {
+      type: 'entity.too.large', status: 413, statusCode: 413, expose: true, length: 300_000, limit: 102_400,
+    });
+    filter.catch(err, host);
+    expect(captured.status).toBe(413);
+    expect(captured.body).toEqual({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } });
+  });
+
+  it('maps PayloadTooLargeException the same way', () => {
+    const { host, captured } = mockHost();
+    filter.catch(new PayloadTooLargeException(), host);
+    expect(captured.status).toBe(413);
+    expect(captured.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
+  });
+
+  it('keeps a 429 built with the envelope', () => {
+    const { host, captured } = mockHost();
+    filter.catch(new HttpException({ error: { code: 'RATE_LIMITED', message: 'Too many requests.' } }, 429), host);
+    expect(captured.status).toBe(429);
+    expect(captured.body).toEqual({ error: { code: 'RATE_LIMITED', message: 'Too many requests.' } });
   });
 
   it('maps unknown errors to 500 INTERNAL without leaking message', () => {
