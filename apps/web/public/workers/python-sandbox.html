@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Python runner</title>
+  </head>
+  <body>
+    <script type="module">
+      // Host document for the Python worker. The page embeds it in an
+      // <iframe sandbox="allow-scripts">, so it runs in its own opaque origin
+      // and exchanges messages with the page only through postMessage.
+      //
+      // page -> here : { type: 'run', id, code, functionName, args }
+      // here -> page : whatever the worker posts, plus { type: 'worker-error', message }
+
+      // location.origin is opaque here; the document URL still names the app.
+      const APP_ORIGIN = new URL(location.href).origin;
+      const toPage = (message) => parent.postMessage(message, APP_ORIGIN);
+
+      // A worker script must share the document's origin or be a data: URL.
+      // This document's origin is opaque, so the worker starts from a data:
+      // module that imports the real one.
+      const workerUrl = new URL('./python-runner.mjs', location.href).href;
+      const bootstrap = `import(${JSON.stringify(workerUrl)}).catch((err) => {
+        self.postMessage({ type: 'init-error', message: String(err && err.message ? err.message : err) });
+      });`;
+      const worker = new Worker(`data:text/javascript,${encodeURIComponent(bootstrap)}`, { type: 'module' });
+
+      worker.addEventListener('message', (event) => toPage(event.data));
+      worker.addEventListener('error', (event) => {
+        toPage({ type: 'worker-error', message: event.message || 'The Python worker could not start.' });
+      });
+
+      const isRun = (m) =>
+        typeof m === 'object' &&
+        m !== null &&
+        m.type === 'run' &&
+        Number.isInteger(m.id) &&
+        typeof m.code === 'string' &&
+        typeof m.functionName === 'string' &&
+        Array.isArray(m.args);
+
+      addEventListener('message', (event) => {
+        if (event.source !== parent || event.origin !== APP_ORIGIN || !isRun(event.data)) return;
+        const { id, code, functionName, args } = event.data;
+        worker.postMessage({ id, code, functionName, args });
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,232 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunRequest } from '@ics-select/shared';
+import { PyodideRunner, RunnerUnavailableError } from './pyodide-runner';
+import type { RunMessage, SandboxMessage, TransportFactory } from './sandbox-transport';
+
+class FakeTransport {
+  posted: RunMessage[] = [];
+  disposed = false;
+  constructor(readonly emit: (message: SandboxMessage) => void) {}
+  post(message: RunMessage) {
+    this.posted.push(message);
+  }
+  dispose() {
+    this.disposed = true;
+  }
+  /** Answers the latest posted case. */
+  answer(actual: unknown, extra: Partial<Extract<SandboxMessage, { type: 'result' }>> = {}) {
+    const { id } = this.posted[this.posted.length - 1];
+    this.emit({ type: 'result', id, ok: true, actual: actual as never, error: null, stdout: '', elapsedMs: 2.4, fatal: false, ...extra });
+  }
+}
+
+function setup(options: { timeLimitMs?: number; loadTimeLimitMs?: number } = {}) {
+  const transports: FakeTransport[] = [];
+  const createTransport: TransportFactory = (onMessage) => {
+    const t = new FakeTransport(onMessage);
+    transports.push(t);
+    return t;
+  };
+  const runner = new PyodideRunner({ createTransport, timeLimitMs: 1_000, loadTimeLimitMs: 5_000, ...options });
+  return { runner, transports };
+}
+
+const request = (cases: unknown[][], extra: Partial<RunRequest> = {}): RunRequest => ({
+  code: 'def f(x): return x',
+  language: 'python',
+  problem: { functionName: 'f', params: [{ name: 'x', type: 'int' }] },
+  cases: cases.map((args) => ({ args: args as never })),
+  ...extra,
+});
+
+// Lets promise continuations run without moving the fake clock.
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('PyodideRunner', () => {
+  it('starts one sandbox, waits for ready and resolves each case from its result', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1], [2]]));
+    await settle();
+    expect(transports).toHaveLength(1);
+    expect(transports[0].posted).toHaveLength(0); // nothing is sent before ready
+
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    expect(transports[0].posted).toEqual([{ type: 'run', id: 1, code: 'def f(x): return x', functionName: 'f', args: [1] }]);
+
+    transports[0].answer(1, { stdout: 'hi\n' });
+    await settle();
+    expect(transports[0].posted[1]).toMatchObject({ id: 2, args: [2] });
+    transports[0].answer(2);
+
+    await expect(run).resolves.toEqual([
+      { actual: 1, stdout: 'hi\n', error: null, timedOut: false, elapsedMs: 2 },
+      { actual: 2, stdout: '', error: null, timedOut: false, elapsedMs: 2 },
+    ]);
+    expect(transports[0].disposed).toBe(false); // reused by the next run
+  });
+
+  it('ignores results that do not belong to the pending case', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].emit({ type: 'result', id: 999, ok: true, actual: 'stale', error: null, stdout: '', elapsedMs: 1, fatal: false });
+    transports[0].answer('fresh');
+    await expect(run).resolves.toMatchObject([{ actual: 'fresh' }]);
+  });
+
+  it('stops after a case that reports an error', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1], [2]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(null, { ok: false, error: 'ValueError: boom (line 1)' });
+    await expect(run).resolves.toEqual([
+      { actual: null, stdout: '', error: 'ValueError: boom (line 1)', timedOut: false, elapsedMs: 2 },
+    ]);
+    expect(transports[0].posted).toHaveLength(1);
+  });
+
+  it('stops when stopWhen says so and does not execute the remaining cases', async () => {
+    const { runner, transports } = setup();
+    const stopWhen = vi.fn((_execution, index: number) => index === 1);
+    const run = runner.run(request([[1], [2], [3]], { stopWhen }));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].answer(1);
+    await settle();
+    transports[0].answer('wrong');
+    await expect(run).resolves.toHaveLength(2);
+    expect(transports[0].posted).toHaveLength(2);
+    expect(stopWhen).toHaveBeenCalledTimes(2);
+  });
+
+  it('a case over the time limit is reported as timed out, the sandbox is discarded and a new one is started', async () => {
+    const { runner, transports } = setup({ timeLimitMs: 1_000 });
+    const run = runner.run(request([[1], [2]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(transports[0].disposed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(run).resolves.toEqual([{ actual: null, stdout: '', error: null, timedOut: true, elapsedMs: 1_000 }]);
+    expect(transports[0].disposed).toBe(true);
+    expect(transports[0].posted).toHaveLength(1); // the second case never ran
+    expect(transports).toHaveLength(2); // replacement already loading
+
+    // The next run uses the replacement.
+    const again = runner.run(request([[7]]));
+    await settle();
+    transports[1].emit({ type: 'ready' });
+    await settle();
+    transports[1].answer(7);
+    await expect(again).resolves.toMatchObject([{ actual: 7, timedOut: false }]);
+    expect(transports).toHaveLength(2);
+  });
+
+  it('a late result from a discarded sandbox is ignored', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    await vi.advanceTimersByTimeAsync(1_000);
+    transports[0].answer('late');
+    await expect(run).resolves.toMatchObject([{ timedOut: true, actual: null }]);
+  });
+
+  it('runs are serialized: the second starts only after the first finishes', async () => {
+    const { runner, transports } = setup();
+    const first = runner.run(request([[1]]));
+    const second = runner.run(request([[2]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    expect(transports[0].posted.map((m) => m.args)).toEqual([[1]]);
+
+    transports[0].answer('a');
+    await settle();
+    expect(transports[0].posted.map((m) => m.args)).toEqual([[1], [2]]);
+    transports[0].answer('b');
+
+    await expect(first).resolves.toMatchObject([{ actual: 'a' }]);
+    await expect(second).resolves.toMatchObject([{ actual: 'b' }]);
+    expect(transports).toHaveLength(1);
+  });
+
+  it('a failed run does not block the next one', async () => {
+    const { runner, transports } = setup();
+    const first = runner.run(request([[1]]));
+    const second = runner.run(request([[2]]));
+    first.catch(() => undefined);
+    await settle();
+    transports[0].emit({ type: 'init-error', message: 'no network' });
+    await expect(first).rejects.toBeInstanceOf(RunnerUnavailableError);
+    await settle();
+    expect(transports).toHaveLength(2);
+    transports[1].emit({ type: 'ready' });
+    await settle();
+    transports[1].answer(2);
+    await expect(second).resolves.toMatchObject([{ actual: 2 }]);
+  });
+
+  it('rejects with RunnerUnavailableError when loading takes too long', async () => {
+    const { runner, transports } = setup({ loadTimeLimitMs: 5_000 });
+    const run = runner.run(request([[1]]));
+    run.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(run).rejects.toThrow(/Loading took too long/);
+    expect(transports[0].disposed).toBe(true);
+  });
+
+  it('a worker failure mid-run ends the case with an error and replaces the sandbox', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    transports[0].emit({ type: 'worker-error', message: 'crashed' });
+    await expect(run).resolves.toMatchObject([{ error: 'The Python worker stopped unexpectedly.', timedOut: false }]);
+    expect(transports[0].disposed).toBe(true);
+    expect(transports).toHaveLength(2);
+  });
+
+  it('prepare starts the sandbox once; dispose releases it and the next use starts a new one', async () => {
+    const { runner, transports } = setup();
+    runner.prepare();
+    runner.prepare();
+    expect(transports).toHaveLength(1);
+
+    runner.dispose();
+    expect(transports[0].disposed).toBe(true);
+    runner.dispose(); // no-op
+    await settle();
+    expect(transports).toHaveLength(1); // nothing is restarted on its own
+
+    runner.prepare();
+    expect(transports).toHaveLength(2);
+  });
+
+  it('dispose during a run ends the pending case and leaves no timer behind', async () => {
+    const { runner, transports } = setup();
+    const run = runner.run(request([[1], [2]]));
+    await settle();
+    transports[0].emit({ type: 'ready' });
+    await settle();
+    runner.dispose();
+    await expect(run).resolves.toEqual([{ actual: null, stdout: '', error: 'The run was stopped.', timedOut: false, elapsedMs: 0 }]);
+    expect(transports[0].disposed).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(transports).toHaveLength(1);
+  });
+});

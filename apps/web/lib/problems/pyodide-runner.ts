@@ -1,20 +1,13 @@
 import { CASE_TIME_LIMIT_MS, type CaseExecution, type CodeRunner, type JsonValue, type RunRequest } from '@ics-select/shared';
+import {
+  createSandboxTransport,
+  type RunnerTransport,
+  type SandboxMessage,
+  type TransportFactory,
+} from './sandbox-transport';
 
-const WORKER_URL = '/workers/python-runner.mjs';
 // Downloading and starting the interpreter is not part of a case's time.
 const LOAD_TIME_LIMIT_MS = 60_000;
-
-type WorkerResult = {
-  type: 'result';
-  id: number;
-  ok: boolean;
-  actual: JsonValue;
-  error: string | null;
-  stdout: string;
-  elapsedMs: number;
-  fatal: boolean;
-};
-type WorkerMessage = { type: 'ready' } | { type: 'init-error'; message: string } | WorkerResult;
 
 export class RunnerUnavailableError extends Error {
   constructor(detail?: string) {
@@ -23,29 +16,59 @@ export class RunnerUnavailableError extends Error {
   }
 }
 
-interface Session {
-  worker: Worker;
-  ready: Promise<void>;
+export interface PyodideRunnerOptions {
+  createTransport?: TransportFactory;
+  timeLimitMs?: number;
+  loadTimeLimitMs?: number;
 }
 
+interface PendingCase {
+  id: number;
+  timer: ReturnType<typeof setTimeout>;
+  finish: (execution: CaseExecution) => void;
+}
+
+interface Session {
+  transport: RunnerTransport;
+  ready: Promise<void>;
+  settleReady: { resolve: () => void; reject: (error: Error) => void } | null;
+  loadTimer: ReturnType<typeof setTimeout>;
+  pending: PendingCase | null;
+  closed: boolean;
+}
+
+const failure = (error: string): CaseExecution => ({ actual: null, stdout: '', error, timedOut: false, elapsedMs: 0 });
+
 /**
- * CodeRunner backed by CPython in a Web Worker. The worker is created on
- * first use, reused across runs, and ended when a case exceeds the time
- * limit; the next run starts a fresh one.
+ * CodeRunner backed by CPython in a sandboxed frame. The interpreter is
+ * created on first use and reused across runs. When a case exceeds the time
+ * limit the whole sandbox is discarded and a new one is started, so the next
+ * run works.
  */
 export class PyodideRunner implements CodeRunner {
+  private readonly createTransport: TransportFactory;
+  private readonly timeLimitMs: number;
+  private readonly loadTimeLimitMs: number;
   private session: Session | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private nextId = 1;
 
-  constructor(private readonly timeLimitMs: number = CASE_TIME_LIMIT_MS) {}
+  constructor(options: PyodideRunnerOptions = {}) {
+    this.createTransport = options.createTransport ?? createSandboxTransport;
+    this.timeLimitMs = options.timeLimitMs ?? CASE_TIME_LIMIT_MS;
+    this.loadTimeLimitMs = options.loadTimeLimitMs ?? LOAD_TIME_LIMIT_MS;
+  }
 
   prepare(): void {
-    this.ensureSession().ready.catch(() => undefined);
+    this.ensureSession();
+  }
+
+  dispose(): void {
+    if (this.session) this.close(this.session, 'The runner was released.', failure('The run was stopped.'));
   }
 
   run(request: RunRequest): Promise<CaseExecution[]> {
-    // One run at a time: the worker executes a single case per message.
+    // One run at a time: the interpreter executes a single case per message.
     const next = this.queue.then(() => this.runAll(request));
     this.queue = next.catch(() => undefined);
     return next;
@@ -53,92 +76,111 @@ export class PyodideRunner implements CodeRunner {
 
   private async runAll(request: RunRequest): Promise<CaseExecution[]> {
     const results: CaseExecution[] = [];
-    for (const c of request.cases) {
+    for (const [index, c] of request.cases.entries()) {
       const execution = await this.runCase(request, c.args);
       results.push(execution);
-      if (execution.timedOut || execution.error !== null) break;
+      if (execution.timedOut || execution.error !== null || request.stopWhen?.(execution, index)) break;
     }
     return results;
   }
 
   private ensureSession(): Session {
     if (this.session) return this.session;
-    const worker = new Worker(WORKER_URL, { type: 'module' });
+    let settleReady: Session['settleReady'] = null;
     const ready = new Promise<void>((resolve, reject) => {
-      const fail = (detail?: string) => {
-        cleanup();
-        this.dispose(worker);
-        reject(new RunnerUnavailableError(detail));
-      };
-      const timer = setTimeout(() => fail('Loading took too long.'), LOAD_TIME_LIMIT_MS);
-      const onMessage = (e: MessageEvent<WorkerMessage>) => {
-        if (e.data.type === 'ready') {
-          cleanup();
-          resolve();
-        } else if (e.data.type === 'init-error') {
-          fail(e.data.message);
-        }
-      };
-      const onError = () => fail();
-      const cleanup = () => {
-        clearTimeout(timer);
-        worker.removeEventListener('message', onMessage);
-        worker.removeEventListener('error', onError);
-      };
-      worker.addEventListener('message', onMessage);
-      worker.addEventListener('error', onError);
+      settleReady = { resolve, reject };
     });
-    this.session = { worker, ready };
-    return this.session;
+    // Callers that only warm up never await `ready`.
+    ready.catch(() => undefined);
+
+    const session: Session = {
+      transport: { post: () => undefined, dispose: () => undefined },
+      ready,
+      settleReady,
+      loadTimer: setTimeout(() => this.close(session, 'Loading took too long.'), this.loadTimeLimitMs),
+      pending: null,
+      closed: false,
+    };
+    this.session = session;
+    session.transport = this.createTransport((message) => this.receive(session, message));
+    return session;
   }
 
-  private dispose(worker: Worker): void {
-    worker.terminate();
-    if (this.session?.worker === worker) this.session = null;
+  private receive(session: Session, message: SandboxMessage): void {
+    if (session.closed) return;
+    switch (message.type) {
+      case 'ready':
+        clearTimeout(session.loadTimer);
+        session.settleReady?.resolve();
+        session.settleReady = null;
+        return;
+      case 'init-error':
+      case 'worker-error': {
+        const midRun = session.pending !== null;
+        this.close(session, message.message, failure('The Python worker stopped unexpectedly.'));
+        if (midRun) this.prepare();
+        return;
+      }
+      case 'result': {
+        const pending = session.pending;
+        if (!pending || pending.id !== message.id) return;
+        const execution: CaseExecution = {
+          actual: message.actual,
+          stdout: message.stdout,
+          error: message.ok ? null : (message.error ?? 'Unknown error'),
+          timedOut: false,
+          elapsedMs: Math.round(message.elapsedMs),
+        };
+        if (message.fatal) {
+          this.close(session, 'The interpreter stopped.', execution);
+          this.prepare();
+          return;
+        }
+        clearTimeout(pending.timer);
+        session.pending = null;
+        pending.finish(execution);
+      }
+    }
+  }
+
+  /** Ends a session: releases the sandbox and settles whoever was waiting on it. */
+  private close(session: Session, detail: string, pendingOutcome?: CaseExecution): void {
+    if (session.closed) return;
+    session.closed = true;
+    clearTimeout(session.loadTimer);
+    session.transport.dispose();
+    if (this.session === session) this.session = null;
+    session.settleReady?.reject(new RunnerUnavailableError(detail));
+    session.settleReady = null;
+    const pending = session.pending;
+    if (pending) {
+      session.pending = null;
+      clearTimeout(pending.timer);
+      pending.finish(pendingOutcome ?? failure(detail));
+    }
   }
 
   private async runCase(request: RunRequest, args: JsonValue[]): Promise<CaseExecution> {
-    const { worker, ready } = this.ensureSession();
-    await ready;
+    const session = this.ensureSession();
+    await session.ready;
+    if (session.closed) return failure('The run was stopped.');
     const id = this.nextId++;
 
-    return new Promise<CaseExecution>((resolve) => {
-      const finish = (execution: CaseExecution) => {
-        clearTimeout(timer);
-        worker.removeEventListener('message', onMessage);
-        worker.removeEventListener('error', onError);
-        resolve(execution);
-      };
-      const onError = () => {
-        this.dispose(worker);
-        this.prepare();
-        finish({ actual: null, stdout: '', error: 'The Python worker stopped unexpectedly.', timedOut: false, elapsedMs: 0 });
-      };
+    return new Promise<CaseExecution>((finish) => {
       const timer = setTimeout(() => {
-        // The case is still running: end the worker and start loading a
+        // The case is still running: discard the sandbox and start loading a
         // replacement so the next run is ready sooner.
-        this.dispose(worker);
-        this.prepare();
-        finish({ actual: null, stdout: '', error: null, timedOut: true, elapsedMs: this.timeLimitMs });
-      }, this.timeLimitMs);
-      const onMessage = (e: MessageEvent<WorkerMessage>) => {
-        const m = e.data;
-        if (m.type !== 'result' || m.id !== id) return;
-        if (m.fatal) {
-          this.dispose(worker);
-          this.prepare();
-        }
-        finish({
-          actual: m.actual,
-          stdout: m.stdout,
-          error: m.ok ? null : (m.error ?? 'Unknown error'),
-          timedOut: false,
-          elapsedMs: Math.round(m.elapsedMs),
+        this.close(session, 'Time limit exceeded.', {
+          actual: null,
+          stdout: '',
+          error: null,
+          timedOut: true,
+          elapsedMs: this.timeLimitMs,
         });
-      };
-      worker.addEventListener('message', onMessage);
-      worker.addEventListener('error', onError);
-      worker.postMessage({ id, code: request.code, functionName: request.problem.functionName, args });
+        this.prepare();
+      }, this.timeLimitMs);
+      session.pending = { id, timer, finish };
+      session.transport.post({ type: 'run', id, code: request.code, functionName: request.problem.functionName, args });
     });
   }
 }
