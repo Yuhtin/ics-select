@@ -1,5 +1,5 @@
 import { PROBLEMS } from '../../scripts/problems';
-import { PROBLEM_CATALOG } from '../../scripts/problems/catalog';
+import { PROBLEM_CATALOG } from './problem-catalog-data';
 import { ITEMS } from '../../scripts/seed-library';
 import {
   catalogEntryUrl,
@@ -7,6 +7,8 @@ import {
   catalogProgress,
   isLeetcodeProblemUrl,
   leetcodeSlug,
+  premiumUrls,
+  splitLeetcodeTitle,
   type ProblemCatalogEntry,
 } from './problem-catalog';
 import { problemSetIssues, type LibraryItemRef, type ProblemSeed } from './problem-seed';
@@ -38,10 +40,28 @@ describe('the versioned catalog', () => {
     }
   });
 
-  it('has no issue with the authored problems, apart from comparison warnings', () => {
-    const issues = catalogIssues(PROBLEMS, PROBLEM_CATALOG, ITEMS);
-    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
-    expect(problemSetIssues(PROBLEMS, ITEMS, PROBLEM_CATALOG).filter((i) => i.severity === 'error')).toEqual([]);
+  it('has no issue with the authored problems: no error and no warning', () => {
+    expect(catalogIssues(PROBLEMS, PROBLEM_CATALOG, ITEMS)).toEqual([]);
+    expect(problemSetIssues(PROBLEMS, ITEMS, PROBLEM_CATALOG)).toEqual([]);
+  });
+
+  it('marks as premium the seven problems LeetCode serves to subscribers only', () => {
+    expect(PROBLEM_CATALOG.filter((e) => e.premium).map((e) => e.lc).sort((a, b) => a - b)).toEqual([252, 253, 261, 269, 271, 286, 323]);
+    expect(premiumUrls(PROBLEM_CATALOG).has('https://leetcode.com/problems/meeting-rooms/')).toBe(true);
+    expect(premiumUrls(PROBLEM_CATALOG).size).toBe(7);
+  });
+
+  it('keeps the problems that need node references or a built cycle in wave 3', () => {
+    const wave = (slug: string) => PROBLEM_CATALOG.find((e) => e.slug === slug)?.wave;
+    expect(wave('linked-list-cycle')).toBe(3);
+    expect(wave('lowest-common-ancestor-of-a-binary-search-tree')).toBe(3);
+    expect(wave('median-of-two-sorted-arrays')).toBe(1);
+    expect(wave('merge-intervals')).toBe(1);
+    expect(PROBLEM_CATALOG.find((e) => e.slug === 'median-of-two-sorted-arrays')?.note).toMatch(/float/);
+  });
+
+  it('plans Two Sum with the comparison its statement asks for', () => {
+    expect(PROBLEM_CATALOG.find((e) => e.slug === 'two-sum')?.comparison).toBe('EXACT');
   });
 });
 
@@ -126,16 +146,36 @@ describe('catalogIssues', () => {
     expect(lines([], [entry()], [{ ...item(entry()), title: 'Two Sum' }])).toEqual([message]);
   });
 
+  it('reports a LeetCode PROBLEM item of the library seed with no catalog entry', () => {
+    const items: LibraryItemRef[] = [
+      item(entry()),
+      { title: 'LeetCode 15 — 3Sum', url: 'https://leetcode.com/problems/3sum/', format: 'PROBLEM' },
+      // Not LeetCode problems: left alone.
+      { title: 'Pandas', url: 'https://www.kaggle.com/learn/pandas', format: 'PROBLEM' },
+      { title: 'A video', url: 'https://leetcode.com/problems/4sum/', format: 'VIDEO' },
+    ];
+    expect(lines([], [entry()], items)).toEqual([
+      'error 3sum: catalog: library item "LeetCode 15 — 3Sum" (https://leetcode.com/problems/3sum/) has no catalog entry',
+    ]);
+  });
+
+  it('reports an authored problem linked to a premium entry', () => {
+    expect(lines([problem()], [entry({ premium: true })])).toEqual([
+      'error two-sum: libraryItem: LeetCode problem "two-sum" is premium in the catalog and is not planned for authoring',
+    ]);
+  });
+
   it('reports a comparison mode that does not exist', () => {
     expect(lines([], [entry({ comparison: 'exact' as 'EXACT' })])[0]).toMatch(/^error two-sum: catalog\[0\]\.comparison: "exact" is not a comparison mode/);
   });
 });
 
 describe('catalogProgress', () => {
-  it('counts authored and planned problems per wave', () => {
+  it('counts authored and planned problems per wave, premium entries apart', () => {
     const catalog: ProblemCatalogEntry[] = [
       { lc: 1, slug: 'two-sum', seedTitle: 'a', wave: 1, comparison: 'EXACT', batch: '1A' },
       { lc: 217, slug: 'contains-duplicate', seedTitle: 'b', wave: 1, comparison: 'EXACT', batch: '1A' },
+      { lc: 252, slug: 'meeting-rooms', seedTitle: 'd', wave: 1, comparison: 'EXACT', batch: '1A', premium: true },
       { lc: 206, slug: 'reverse-linked-list', seedTitle: 'c', wave: 2, comparison: null, batch: null },
     ];
     const authored = [
@@ -143,14 +183,32 @@ describe('catalogProgress', () => {
       { libraryItem: null },
       { libraryItem: { title: 'c', url: 'https://leetcode.com/problems/reverse-linked-list/' } },
     ] as ProblemSeed[];
-    expect(catalogProgress(authored, catalog)).toEqual([
-      { wave: 1, authored: 1, planned: 2 },
-      { wave: 2, authored: 1, planned: 1 },
-      { wave: 3, authored: 0, planned: 0 },
-    ]);
+    expect(catalogProgress(authored, catalog)).toEqual({
+      waves: [
+        { wave: 1, authored: 1, planned: 2 },
+        { wave: 2, authored: 1, planned: 1 },
+        { wave: 3, authored: 0, planned: 0 },
+      ],
+      premium: 1,
+    });
   });
 
   it('matches the versioned catalog', () => {
-    expect(catalogProgress(PROBLEMS, PROBLEM_CATALOG).map((w) => w.planned)).toEqual([107, 21, 22]);
+    const progress = catalogProgress(PROBLEMS, PROBLEM_CATALOG);
+    expect(progress.waves.map((w) => w.planned)).toEqual([103, 19, 21]);
+    expect(progress.premium).toBe(7);
+    expect(PROBLEM_CATALOG).toHaveLength(150);
+  });
+});
+
+describe('splitLeetcodeTitle', () => {
+  it('separates the number from the title', () => {
+    expect(splitLeetcodeTitle('LeetCode 217 — Contains Duplicate')).toEqual({ number: 217, title: 'Contains Duplicate' });
+    expect(splitLeetcodeTitle('LeetCode 50 — Pow(x, n)')).toEqual({ number: 50, title: 'Pow(x, n)' });
+  });
+
+  it('returns a title of another shape whole', () => {
+    expect(splitLeetcodeTitle('Contains Duplicate')).toEqual({ number: null, title: 'Contains Duplicate' });
+    expect(splitLeetcodeTitle('LeetCode 217 — ')).toEqual({ number: null, title: 'LeetCode 217 — ' });
   });
 });

@@ -10,8 +10,8 @@
  */
 import { Prisma, PrismaClient } from '@ics-select/prisma';
 import { PROBLEMS } from './problems';
-import { PROBLEM_CATALOG } from './problems/catalog';
 import { ITEMS } from './seed-library';
+import { PROBLEM_CATALOG } from '../src/problems/problem-catalog-data';
 import { formatProblemIssue, problemSetIssues, type ProblemSeed } from '../src/problems/problem-seed';
 import { renderUnlinkedSummary } from '../src/problems/problem-validation-report';
 

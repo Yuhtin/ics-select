@@ -92,11 +92,17 @@ describe('renderValidationReport', () => {
 describe('renderCatalogProgress', () => {
   it('prints authored / planned per wave and the total', () => {
     expect(
-      renderCatalogProgress([
-        { wave: 1, authored: 5, planned: 107 },
-        { wave: 2, authored: 0, planned: 21 },
-        { wave: 3, authored: 0, planned: 22 },
-      ]),
-    ).toEqual(['Catalog progress (authored / planned):', '  wave 1: 5 / 107', '  wave 2: 0 / 21', '  wave 3: 0 / 22', '  total: 5 / 150']);
+      renderCatalogProgress({
+        waves: [
+          { wave: 1, authored: 5, planned: 103 },
+          { wave: 2, authored: 0, planned: 19 },
+          { wave: 3, authored: 0, planned: 21 },
+        ],
+        premium: 7,
+      }),
+    ).toEqual([
+      'Catalog progress (authored / planned):', '  wave 1: 5 / 103', '  wave 2: 0 / 19', '  wave 3: 0 / 21', '  total: 5 / 143',
+      '  premium, not planned: 7',
+    ]);
   });
 });

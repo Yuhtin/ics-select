@@ -48,12 +48,13 @@ export function renderValidationReport(problems: readonly ProblemSeed[], issues:
   return { lines, ok: errors.length === 0 };
 }
 
-/** The closing lines of `validate:problems` about the catalog: authored / planned problems per wave. */
+/** The closing lines of `validate:problems` about the catalog: authored / planned problems per wave, premium entries apart. */
 export function renderCatalogProgress(progress: CatalogProgress): string[] {
-  const total = progress.reduce((sum, w) => ({ authored: sum.authored + w.authored, planned: sum.planned + w.planned }), { authored: 0, planned: 0 });
+  const total = progress.waves.reduce((sum, w) => ({ authored: sum.authored + w.authored, planned: sum.planned + w.planned }), { authored: 0, planned: 0 });
   return [
     'Catalog progress (authored / planned):',
-    ...progress.map((w) => `  wave ${w.wave}: ${w.authored} / ${w.planned}`),
+    ...progress.waves.map((w) => `  wave ${w.wave}: ${w.authored} / ${w.planned}`),
     `  total: ${total.authored} / ${total.planned}`,
+    `  premium, not planned: ${progress.premium}`,
   ];
 }

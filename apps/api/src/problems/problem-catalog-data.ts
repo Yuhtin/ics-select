@@ -1,4 +1,4 @@
-import type { ProblemCatalogEntry } from '../../src/problems/problem-catalog';
+import type { ProblemCatalogEntry } from './problem-catalog';
 
 /**
  * The LeetCode problems of the library, in the order of the library seed,
@@ -6,17 +6,19 @@ import type { ProblemCatalogEntry } from '../../src/problems/problem-catalog';
  * authored problem against this list and prints the progress per wave.
  *
  * `comparison` and `batch` are filled for wave 1 only. Function names and
- * signatures are decided when each problem is authored.
+ * signatures are decided when each problem is authored. `premium` marks the
+ * problems LeetCode serves to subscribers only: they stay in the library but
+ * are not planned for authoring and are not listed as coming soon.
  */
 export const PROBLEM_CATALOG: ProblemCatalogEntry[] = [
   { lc: 217, slug: 'contains-duplicate', seedTitle: 'LeetCode 217 — Contains Duplicate', wave: 1, comparison: 'EXACT', batch: '1A' },
-  { lc: 1, slug: 'two-sum', seedTitle: 'LeetCode 1 — Two Sum', wave: 1, comparison: 'ANY_ORDER_OUTER', batch: '1A' },
+  { lc: 1, slug: 'two-sum', seedTitle: 'LeetCode 1 — Two Sum', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 242, slug: 'valid-anagram', seedTitle: 'LeetCode 242 — Valid Anagram', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 49, slug: 'group-anagrams', seedTitle: 'LeetCode 49 — Group Anagrams', wave: 1, comparison: 'ANY_ORDER_NESTED', batch: '1A' },
   { lc: 347, slug: 'top-k-frequent-elements', seedTitle: 'LeetCode 347 — Top K Frequent Elements', wave: 1, comparison: 'ANY_ORDER_OUTER', batch: '1A' },
   { lc: 238, slug: 'product-of-array-except-self', seedTitle: 'LeetCode 238 — Product of Array Except Self', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 36, slug: 'valid-sudoku', seedTitle: 'LeetCode 36 — Valid Sudoku', wave: 1, comparison: 'EXACT', batch: '1A' },
-  { lc: 271, slug: 'encode-and-decode-strings', seedTitle: 'LeetCode 271 — Encode and Decode Strings', wave: 3, comparison: null, batch: null },
+  { lc: 271, slug: 'encode-and-decode-strings', seedTitle: 'LeetCode 271 — Encode and Decode Strings', wave: 3, comparison: null, batch: null, premium: true },
   { lc: 128, slug: 'longest-consecutive-sequence', seedTitle: 'LeetCode 128 — Longest Consecutive Sequence', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 125, slug: 'valid-palindrome', seedTitle: 'LeetCode 125 — Valid Palindrome', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 15, slug: '3sum', seedTitle: 'LeetCode 15 — 3Sum', wave: 1, comparison: 'ANY_ORDER_NESTED', batch: '1A' },
@@ -42,8 +44,8 @@ export const PROBLEM_CATALOG: ProblemCatalogEntry[] = [
   { lc: 33, slug: 'search-in-rotated-sorted-array', seedTitle: 'LeetCode 33 — Search In Rotated Sorted Array', wave: 1, comparison: 'EXACT', batch: '1B' },
   { lc: 74, slug: 'search-a-2d-matrix', seedTitle: 'LeetCode 74 — Search a 2D Matrix', wave: 1, comparison: 'EXACT', batch: '1B' },
   { lc: 981, slug: 'time-based-key-value-store', seedTitle: 'LeetCode 981 — Time Based Key Value Store', wave: 3, comparison: null, batch: null },
-  { lc: 4, slug: 'median-of-two-sorted-arrays', seedTitle: 'LeetCode 4 — Median of Two Sorted Arrays', wave: 1, comparison: 'EXACT', batch: '1B' },
-  { lc: 141, slug: 'linked-list-cycle', seedTitle: 'LeetCode 141 — Linked List Cycle', wave: 2, comparison: null, batch: null },
+  { lc: 4, slug: 'median-of-two-sorted-arrays', seedTitle: 'LeetCode 4 — Median of Two Sorted Arrays', wave: 1, comparison: 'EXACT', batch: '1B', note: 'Returns a float; confirm the comparison mode when the problem is authored.' },
+  { lc: 141, slug: 'linked-list-cycle', seedTitle: 'LeetCode 141 — Linked List Cycle', wave: 3, comparison: null, batch: null },
   { lc: 21, slug: 'merge-two-sorted-lists', seedTitle: 'LeetCode 21 — Merge Two Sorted Lists', wave: 2, comparison: null, batch: null },
   { lc: 206, slug: 'reverse-linked-list', seedTitle: 'LeetCode 206 — Reverse Linked List', wave: 2, comparison: null, batch: null },
   { lc: 2, slug: 'add-two-numbers', seedTitle: 'LeetCode 2 — Add Two Numbers', wave: 2, comparison: null, batch: null },
@@ -65,7 +67,7 @@ export const PROBLEM_CATALOG: ProblemCatalogEntry[] = [
   { lc: 105, slug: 'construct-binary-tree-from-preorder-and-inorder-traversal', seedTitle: 'LeetCode 105 — Construct Binary Tree From Preorder And Inorder Traversal', wave: 2, comparison: null, batch: null },
   { lc: 1448, slug: 'count-good-nodes-in-binary-tree', seedTitle: 'LeetCode 1448 — Count Good Nodes In Binary Tree', wave: 2, comparison: null, batch: null },
   { lc: 230, slug: 'kth-smallest-element-in-a-bst', seedTitle: 'LeetCode 230 — Kth Smallest Element In a Bst', wave: 2, comparison: null, batch: null },
-  { lc: 235, slug: 'lowest-common-ancestor-of-a-binary-search-tree', seedTitle: 'LeetCode 235 — Lowest Common Ancestor of a Binary Search Tree', wave: 2, comparison: null, batch: null },
+  { lc: 235, slug: 'lowest-common-ancestor-of-a-binary-search-tree', seedTitle: 'LeetCode 235 — Lowest Common Ancestor of a Binary Search Tree', wave: 3, comparison: null, batch: null },
   { lc: 98, slug: 'validate-binary-search-tree', seedTitle: 'LeetCode 98 — Validate Binary Search Tree', wave: 2, comparison: null, batch: null },
   { lc: 124, slug: 'binary-tree-maximum-path-sum', seedTitle: 'LeetCode 124 — Binary Tree Maximum Path Sum', wave: 2, comparison: null, batch: null },
   { lc: 297, slug: 'serialize-and-deserialize-binary-tree', seedTitle: 'LeetCode 297 — Serialize And Deserialize Binary Tree', wave: 3, comparison: null, batch: null },
@@ -91,20 +93,20 @@ export const PROBLEM_CATALOG: ProblemCatalogEntry[] = [
   { lc: 133, slug: 'clone-graph', seedTitle: 'LeetCode 133 — Clone Graph', wave: 3, comparison: null, batch: null },
   { lc: 207, slug: 'course-schedule', seedTitle: 'LeetCode 207 — Course Schedule', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 210, slug: 'course-schedule-ii', seedTitle: 'LeetCode 210 — Course Schedule II', wave: 3, comparison: null, batch: null },
-  { lc: 261, slug: 'graph-valid-tree', seedTitle: 'LeetCode 261 — Graph Valid Tree', wave: 1, comparison: 'EXACT', batch: '1C' },
+  { lc: 261, slug: 'graph-valid-tree', seedTitle: 'LeetCode 261 — Graph Valid Tree', wave: 1, comparison: 'EXACT', batch: '1C', premium: true },
   { lc: 695, slug: 'max-area-of-island', seedTitle: 'LeetCode 695 — Max Area of Island', wave: 1, comparison: 'EXACT', batch: '1C' },
-  { lc: 323, slug: 'number-of-connected-components-in-an-undirected-graph', seedTitle: 'LeetCode 323 — Number of Connected Components In An Undirected Graph', wave: 1, comparison: 'EXACT', batch: '1C' },
+  { lc: 323, slug: 'number-of-connected-components-in-an-undirected-graph', seedTitle: 'LeetCode 323 — Number of Connected Components In An Undirected Graph', wave: 1, comparison: 'EXACT', batch: '1C', premium: true },
   { lc: 200, slug: 'number-of-islands', seedTitle: 'LeetCode 200 — Number of Islands', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 417, slug: 'pacific-atlantic-water-flow', seedTitle: 'LeetCode 417 — Pacific Atlantic Water Flow', wave: 1, comparison: 'ANY_ORDER_OUTER', batch: '1C' },
   { lc: 684, slug: 'redundant-connection', seedTitle: 'LeetCode 684 — Redundant Connection', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 994, slug: 'rotting-oranges', seedTitle: 'LeetCode 994 — Rotting Oranges', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 130, slug: 'surrounded-regions', seedTitle: 'LeetCode 130 — Surrounded Regions', wave: 3, comparison: null, batch: null },
-  { lc: 286, slug: 'walls-and-gates', seedTitle: 'LeetCode 286 — Walls And Gates', wave: 3, comparison: null, batch: null },
+  { lc: 286, slug: 'walls-and-gates', seedTitle: 'LeetCode 286 — Walls And Gates', wave: 3, comparison: null, batch: null, premium: true },
   { lc: 127, slug: 'word-ladder', seedTitle: 'LeetCode 127 — Word Ladder', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 787, slug: 'cheapest-flights-within-k-stops', seedTitle: 'LeetCode 787 — Cheapest Flights Within K Stops', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 1584, slug: 'min-cost-to-connect-all-points', seedTitle: 'LeetCode 1584 — Min Cost to Connect All Points', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 743, slug: 'network-delay-time', seedTitle: 'LeetCode 743 — Network Delay Time', wave: 1, comparison: 'EXACT', batch: '1C' },
-  { lc: 269, slug: 'alien-dictionary', seedTitle: 'LeetCode 269 — Alien Dictionary', wave: 3, comparison: null, batch: null },
+  { lc: 269, slug: 'alien-dictionary', seedTitle: 'LeetCode 269 — Alien Dictionary', wave: 3, comparison: null, batch: null, premium: true },
   { lc: 332, slug: 'reconstruct-itinerary', seedTitle: 'LeetCode 332 — Reconstruct Itinerary', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 778, slug: 'swim-in-rising-water', seedTitle: 'LeetCode 778 — Swim In Rising Water', wave: 1, comparison: 'EXACT', batch: '1C' },
   { lc: 70, slug: 'climbing-stairs', seedTitle: 'LeetCode 70 — Climbing Stairs', wave: 1, comparison: 'EXACT', batch: '1D' },
@@ -138,9 +140,9 @@ export const PROBLEM_CATALOG: ProblemCatalogEntry[] = [
   { lc: 1899, slug: 'merge-triplets-to-form-target-triplet', seedTitle: 'LeetCode 1899 — Merge Triplets to Form Target Triplet', wave: 1, comparison: 'EXACT', batch: '1E' },
   { lc: 763, slug: 'partition-labels', seedTitle: 'LeetCode 763 — Partition Labels', wave: 1, comparison: 'EXACT', batch: '1E' },
   { lc: 678, slug: 'valid-parenthesis-string', seedTitle: 'LeetCode 678 — Valid Parenthesis String', wave: 1, comparison: 'EXACT', batch: '1E' },
-  { lc: 252, slug: 'meeting-rooms', seedTitle: 'LeetCode 252 — Meeting Rooms', wave: 1, comparison: 'EXACT', batch: '1A' },
+  { lc: 252, slug: 'meeting-rooms', seedTitle: 'LeetCode 252 — Meeting Rooms', wave: 1, comparison: 'EXACT', batch: '1A', premium: true },
   { lc: 57, slug: 'insert-interval', seedTitle: 'LeetCode 57 — Insert Interval', wave: 1, comparison: 'EXACT', batch: '1A' },
-  { lc: 253, slug: 'meeting-rooms-ii', seedTitle: 'LeetCode 253 — Meeting Rooms II', wave: 1, comparison: 'EXACT', batch: '1A' },
+  { lc: 253, slug: 'meeting-rooms-ii', seedTitle: 'LeetCode 253 — Meeting Rooms II', wave: 1, comparison: 'EXACT', batch: '1A', premium: true },
   { lc: 56, slug: 'merge-intervals', seedTitle: 'LeetCode 56 — Merge Intervals', wave: 1, comparison: 'ANY_ORDER_OUTER', batch: '1A' },
   { lc: 435, slug: 'non-overlapping-intervals', seedTitle: 'LeetCode 435 — Non Overlapping Intervals', wave: 1, comparison: 'EXACT', batch: '1A' },
   { lc: 1851, slug: 'minimum-interval-to-include-each-query', seedTitle: 'LeetCode 1851 — Minimum Interval to Include Each Query', wave: 1, comparison: 'EXACT', batch: '1B' },

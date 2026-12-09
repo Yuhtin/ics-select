@@ -8,8 +8,8 @@
  *   pnpm --filter @ics-select/api validate:problems
  */
 import { PROBLEMS } from './problems';
-import { PROBLEM_CATALOG } from './problems/catalog';
 import { ITEMS } from './seed-library';
+import { PROBLEM_CATALOG } from '../src/problems/problem-catalog-data';
 import { catalogProgress } from '../src/problems/problem-catalog';
 import { problemSetIssues } from '../src/problems/problem-seed';
 import { renderCatalogProgress, renderValidationReport } from '../src/problems/problem-validation-report';
