@@ -18,6 +18,9 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
 // - ANY_ORDER_OUTER: the outermost list is a multiset; its elements are
 //   compared exactly.
 // - ANY_ORDER_NESTED: every list, at any depth, is a multiset.
+// ANY_ORDER_NESTED ignores order inside inner lists too, so problems whose
+// inner lists are ordered (intervals, edges, coordinates, pairs) must use
+// ANY_ORDER_OUTER.
 // A multiset keeps duplicates: [1, 1, 2] matches [1, 2, 1] but not [1, 2].
 // In every mode a number is compared by value (2 and 2.0 are the same) and
 // a boolean never equals a number.
@@ -147,11 +150,17 @@ function canonical(value: unknown, unorderedDepth: number): string {
 
 /** Whether `actual` matches `expected` under `mode`. A value with no JSON form matches nothing. */
 export function outputsMatch(expected: unknown, actual: unknown, mode: ComparisonMode): boolean {
+  // A list never matches a non-list or a list of another length, in any mode.
+  const expectedIsList = Array.isArray(expected);
+  if (expectedIsList !== Array.isArray(actual)) return false;
+  if (expectedIsList && expected.length !== (actual as unknown[]).length) return false;
+
   const depth = UNORDERED_DEPTH[mode];
   try {
     return canonical(expected, depth) === canonical(actual, depth);
   } catch (err) {
-    if (err === NOT_JSON) return false;
+    // A value nested past what the call stack can walk is not a match either.
+    if (err === NOT_JSON || err instanceof RangeError) return false;
     throw err;
   }
 }

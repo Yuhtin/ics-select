@@ -208,6 +208,32 @@ describe('outputsMatch: long lists', () => {
   });
 });
 
+describe.each(ALL_MODES)('outputsMatch (%s): extreme shapes', (mode) => {
+  const nested = (depth: number) => {
+    let value: unknown = [];
+    for (let i = 0; i < depth; i++) value = [value];
+    return value;
+  };
+
+  it('a list nested deeper than the call stack can walk is a Wrong Answer, not a throw', () => {
+    const deep = nested(200_000);
+    expect(outputsMatch(deep, deep, mode)).toBe(false);
+    expect(judgeCase(deep, ok(nested(200_000)), mode)).toBe('WRONG_ANSWER');
+    expect(judgeCase([1], ok([deep]), mode)).toBe('WRONG_ANSWER');
+    expect(judge(cases([[1]]), [ok([deep])], mode).verdict).toBe('WRONG_ANSWER');
+  });
+
+  it('a huge output of the wrong length is rejected without being walked', () => {
+    const huge = Array.from({ length: 2_000_000 }, (_, i) => [i, [String(i)]]);
+    const started = performance.now();
+    expect(outputsMatch([1, 2], huge, mode)).toBe(false);
+    expect(outputsMatch(huge, [], mode)).toBe(false);
+    expect(outputsMatch(huge, null, mode)).toBe(false);
+    expect(outputsMatch(7, huge, mode)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+});
+
 describe('judgeCase with an order-free mode', () => {
   it('passes a reordered answer and fails a missing, extra or duplicated element', () => {
     const expected = [['a', 'b'], ['c']];
