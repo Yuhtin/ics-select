@@ -1,4 +1,5 @@
 import type { ProblemSeed } from './types';
+import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { containsDuplicate } from './contains-duplicate';
 import { groupAnagrams } from './group-anagrams';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
@@ -15,4 +16,5 @@ export const PROBLEMS: ProblemSeed[] = [
   validAnagram,
   containsDuplicate,
   validPalindrome,
+  bestTimeToBuyAndSellStock,
 ];
