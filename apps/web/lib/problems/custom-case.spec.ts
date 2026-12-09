@@ -118,12 +118,28 @@ describe('parseCustomCase', () => {
     expect(parseCustomCase(one, ['-9007199254740992'])).toMatchObject({ errors: [MESSAGES.integer] });
   });
 
-  it('accepts a number past the safe integers when it is written with a fraction or an exponent', () => {
+  it('accepts a number from 1e21 up when it is written with a fraction or an exponent', () => {
     expect(parseCustomCase(one, ['1e21'])).toEqual({ ok: true, args: [1e21] });
     expect(parseCustomCase(one, ['1e300'])).toEqual({ ok: true, args: [1e300] });
-    expect(parseCustomCase(one, ['[-2.5E+30, 9007199254740993.0, {"k": 1e16}]'])).toEqual({
-      ok: true, args: [[-2.5e30, 9007199254740992, { k: 1e16 }]],
+    expect(parseCustomCase(one, ['[-2.5E+30, 1.2345678901234567e21, {"k": -1e21}]'])).toEqual({
+      ok: true, args: [[-2.5e30, 1.2345678901234567e21, { k: -1e21 }]],
     });
+  });
+
+  it('refuses a whole number past the safe integers and below 1e21, however it is written', () => {
+    for (const text of ['1e16', '9007199254740993.0', '1.2345678901234567e20', '-9.99e20', '[1, {"k": 1e20}]', '9007199254740992.0']) {
+      expect(parseCustomCase(one, [text]), text).toEqual({ ok: false, errors: [MESSAGES.rounded], general: null });
+    }
+  });
+
+  it('accepts whole numbers within the safe integers written as floats, fractions of any size, and values that read as zero', () => {
+    expect(parseCustomCase(one, ['[2.0, 1e15, 9007199254740991.0, 1.5e15]'])).toMatchObject({ ok: true });
+    expect(parseCustomCase(one, ['[0.1, 1e-300, 123456789.125, -1e-400, 0.0, -0]'])).toEqual({
+      ok: true, args: [[0.1, 1e-300, 123456789.125, -0, 0, -0]],
+    });
+  });
+
+  it('an integer written out beside an accepted float is what is refused', () => {
     // Mixed with an integer written out: the integer is what is refused.
     expect(parseCustomCase(one, ['[1e21, 12345678901234567890]'])).toMatchObject({ errors: [MESSAGES.integer] });
   });

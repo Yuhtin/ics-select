@@ -18,7 +18,10 @@ export const CUSTOM_CASE_MESSAGES = {
   empty: 'Enter a value.',
   notJson: 'Not valid JSON. Write lists as [1, 2], text as "abc", and true, false or null.',
   number: 'This number is too large.',
-  integer: 'Integers must be between -9007199254740991 and 9007199254740991. Write a larger number with an exponent, as in 1e21.',
+  integer:
+    'Integers must be between -9007199254740991 and 9007199254740991. A larger number is accepted from 1e21 up, written with an exponent, as in 1e21.',
+  rounded:
+    'This number would not arrive with these digits. Past 9007199254740991, a number must be at least 1e21 and written with an exponent, as in 1.5e21.',
   duplicateKey: 'An object has the same key more than once.',
   nested: 'This value is too deeply nested.',
   tooLong: `A custom case holds at most ${CUSTOM_CASE_MAX_LENGTH.toLocaleString('en-US')} characters.`,
@@ -52,11 +55,15 @@ const NUMBER = /-?\d+(\.\d+)?([eE][+-]?\d+)?/y;
 /**
  * What the text of a value says that the parsed value no longer does: whether
  * an integer was written, without fraction or exponent, that a float does not
- * hold exactly, and whether an object names a key twice. `text` is valid JSON.
+ * hold exactly; whether a number written with a fraction or an exponent is a
+ * whole number past the safe integers and below 1e21, which reaches the code
+ * as an integer with other digits (from 1e21 up it reaches the code as the
+ * same float); and whether an object names a key twice. `text` is valid JSON.
  * Walks the text once, without recursion.
  */
-function scanText(text: string): { unsafeInteger: boolean; duplicateKey: boolean } {
+function scanText(text: string): { unsafeInteger: boolean; rounded: boolean; duplicateKey: boolean } {
   let unsafeInteger = false;
+  let rounded = false;
   let duplicateKey = false;
   // One entry per open object or list: the keys seen so far, or null for a list.
   const open: (Set<string> | null)[] = [];
@@ -98,13 +105,17 @@ function scanText(text: string): { unsafeInteger: boolean; duplicateKey: boolean
         continue;
       }
       const written = match[0];
-      if (match[1] === undefined && match[2] === undefined && !Number.isSafeInteger(Number(written))) unsafeInteger = true;
+      const value = Number(written);
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        if (match[1] === undefined && match[2] === undefined) unsafeInteger = true;
+        else if (Math.abs(value) < 1e21) rounded = true;
+      }
       i += written.length;
     } else {
       i += 1;
     }
   }
-  return { unsafeInteger, duplicateKey };
+  return { unsafeInteger, rounded, duplicateKey };
 }
 
 function parseField(text: string): { value: JsonValue } | { error: string } {
@@ -120,8 +131,8 @@ function parseField(text: string): { value: JsonValue } | { error: string } {
   if (!isBoundedJson(parsed, CUSTOM_CASE_BOUNDS)) return { error: CUSTOM_CASE_MESSAGES.nested };
   const written = scanText(text);
   if (written.duplicateKey) return { error: CUSTOM_CASE_MESSAGES.duplicateKey };
-  // A number written with a fraction or an exponent is a float, of any size in range.
-  return written.unsafeInteger ? { error: CUSTOM_CASE_MESSAGES.integer } : { value: parsed };
+  if (written.unsafeInteger) return { error: CUSTOM_CASE_MESSAGES.integer };
+  return written.rounded ? { error: CUSTOM_CASE_MESSAGES.rounded } : { value: parsed };
 }
 
 const totalLength = (inputs: ReadonlyArray<string>) => inputs.reduce((sum, text) => sum + text.length, 0);
