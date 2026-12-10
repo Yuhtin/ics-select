@@ -21,6 +21,7 @@ import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-pho
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
+import { maxAreaOfIsland } from './max-area-of-island';
 import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumIntervalToIncludeEachQuery } from './minimum-interval-to-include-each-query';
@@ -101,4 +102,5 @@ export const PROBLEMS: ProblemSeed[] = [
   multiplyStrings,
   spiralMatrix,
   numberOfIslands,
+  maxAreaOfIsland,
 ];
