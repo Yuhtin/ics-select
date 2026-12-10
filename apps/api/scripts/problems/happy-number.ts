@@ -7,9 +7,9 @@ export const happyNumber: ProblemSeed = {
     title: 'LeetCode 202 — Happy Number',
     url: 'https://leetcode.com/problems/happy-number/',
   },
-  statement: `Pegue um inteiro positivo e troque-o pela soma dos quadrados dos seus dígitos. Depois faça o mesmo com o resultado, e de novo, e de novo. O número é chamado de feliz quando essa sequência chega a \`1\` (e, a partir daí, fica em \`1\` para sempre, porque o quadrado de \`1\` é \`1\`). Quando ela nunca chega a \`1\`, o número não é feliz.
+  statement: `Comece com \`23\`. Seus dígitos são 2 e 3, e os quadrados deles somam \`4 + 9 = 13\`. Faça a mesma conta com \`13\`: \`1 + 9 = 10\`. E com \`10\`: \`1 + 0 = 1\`. Daí em diante a conta só devolve \`1\` outra vez. Quando a sequência alcança \`1\` assim, o número de partida é chamado de feliz, e \`23\` é um deles.
 
-Por exemplo, \`23\` é feliz: \`2² + 3² = 13\`, depois \`1² + 3² = 10\` e então \`1² + 0² = 1\`. Já \`58\` não é: a sequência passa por \`89\`, \`145\`, \`42\`, \`20\`, \`4\`, \`16\`, \`37\` e volta a \`58\`, repetindo esse giro sem nunca chegar a \`1\`.
+Com \`58\` a história é outra: \`25 + 64 = 89\`, depois \`145\`, \`42\`, \`20\`, \`4\`, \`16\`, \`37\` e de novo \`58\`. A sequência entrou em um giro que não passa por \`1\`, então nunca vai chegar lá, e \`58\` não é feliz.
 
 Dado \`n\`, devolva \`True\` se ele é feliz e \`False\` caso contrário.
 
