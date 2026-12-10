@@ -30,6 +30,7 @@ import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
+import { subsets } from './subsets';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { trappingRainWater } from './trapping-rain-water';
 import { twoSum } from './two-sum';
@@ -79,4 +80,5 @@ export const PROBLEMS: ProblemSeed[] = [
   combinationSumII,
   letterCombinationsOfAPhoneNumber,
   permutations,
+  subsets,
 ];
