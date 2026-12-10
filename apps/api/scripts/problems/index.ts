@@ -13,6 +13,7 @@ import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorte
 import { findTheDuplicateNumber } from './find-the-duplicate-number';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
+import { happyNumber } from './happy-number';
 import { insertIntervalProblem } from './insert-interval';
 import { kokoEatingBananas } from './koko-eating-bananas';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
@@ -20,9 +21,14 @@ import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-pho
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
+import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
+import { minimumIntervalToIncludeEachQuery } from './minimum-interval-to-include-each-query';
 import { minimumWindowSubstring } from './minimum-window-substring';
+import { multiplyStrings } from './multiply-strings';
+import { nQueens } from './n-queens';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
+import { palindromePartitioning } from './palindrome-partitioning';
 import { permutationInString } from './permutation-in-string';
 import { permutations } from './permutations';
 import { plusOne } from './plus-one';
@@ -30,6 +36,7 @@ import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
+import { spiralMatrix } from './spiral-matrix';
 import { subsets } from './subsets';
 import { subsetsII } from './subsets-ii';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -40,6 +47,7 @@ import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
 import { validParentheses } from './valid-parentheses';
 import { validSudoku } from './valid-sudoku';
+import { wordSearch } from './word-search';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -83,4 +91,12 @@ export const PROBLEMS: ProblemSeed[] = [
   permutations,
   subsets,
   subsetsII,
+  medianOfTwoSortedArrays,
+  palindromePartitioning,
+  wordSearch,
+  nQueens,
+  minimumIntervalToIncludeEachQuery,
+  happyNumber,
+  multiplyStrings,
+  spiralMatrix,
 ];
