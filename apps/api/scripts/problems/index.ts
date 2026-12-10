@@ -36,6 +36,7 @@ import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
+import { spiralMatrix } from './spiral-matrix';
 import { subsets } from './subsets';
 import { subsetsII } from './subsets-ii';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -97,4 +98,5 @@ export const PROBLEMS: ProblemSeed[] = [
   minimumIntervalToIncludeEachQuery,
   happyNumber,
   multiplyStrings,
+  spiralMatrix,
 ];
