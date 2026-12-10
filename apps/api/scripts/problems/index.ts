@@ -37,6 +37,7 @@ import { permutationInString } from './permutation-in-string';
 import { permutations } from './permutations';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { redundantConnection } from './redundant-connection';
 import { rottingOranges } from './rotting-oranges';
 import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
@@ -109,4 +110,5 @@ export const PROBLEMS: ProblemSeed[] = [
   rottingOranges,
   pacificAtlanticWaterFlow,
   courseSchedule,
+  redundantConnection,
 ];
