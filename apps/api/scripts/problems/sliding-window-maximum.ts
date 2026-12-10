@@ -16,10 +16,10 @@ function windowMaxima(nums: number[], k: number): number[] {
   return out;
 }
 
-// 10^5 readings. The first 2 * 10^4 go down one by one from 10^5; the rest
+// 9 * 10^4 readings. The first 2 * 10^4 go down one by one from 10^5; the rest
 // are single digits, in ten long steps from 9 down to 0.
-const DESCENT: number[] = Array.from({ length: 100_000 }, (_, i) =>
-  i < 20_000 ? 100_000 - i : 9 - Math.floor((i - 20_000) / 8_000),
+const DESCENT: number[] = Array.from({ length: 90_000 }, (_, i) =>
+  i < 20_000 ? 100_000 - i : 9 - Math.floor((i - 20_000) / 7_000),
 );
 
 // 4000 scrambled readings from -10^5 to 10^5.
@@ -49,7 +49,7 @@ Devolva a lista dessas leituras máximas, na ordem das posições do painel. Com
 
 ## Restrições
 
-- \`1 <= k <= len(nums) <= 10^5\`
+- \`1 <= k <= len(nums) <= 9 * 10^4\`
 - \`-10^5 <= nums[i] <= 10^5\`
 
 ## Para ir além
@@ -167,7 +167,7 @@ Tempo \`O(n)\`: cada índice entra na fila uma vez e sai no máximo uma vez, ent
     { args: [[9, 0, 8, 0, 7, 0, 6, 0, 5, 0], 9], expected: [9, 8] },
     { args: [[2, 9, 9, 1, 1, 1, 9, 1], 3], expected: [9, 9, 9, 1, 9, 9] },
     { args: [[6, 6, 2, 1, 6, 1, 1, 1], 4], expected: [6, 6, 6, 6, 6] },
-    { args: [DESCENT, 70_000], expected: windowMaxima(DESCENT, 70_000) },
+    { args: [DESCENT, 63_000], expected: windowMaxima(DESCENT, 63_000) },
     { args: [SCRAMBLED, 200], expected: windowMaxima(SCRAMBLED, 200) },
     { args: [CLIMB, 500], expected: windowMaxima(CLIMB, 500) },
   ],
