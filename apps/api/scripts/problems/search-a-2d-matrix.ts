@@ -34,7 +34,7 @@ Dado também um inteiro \`target\`, devolva \`True\` se ele aparece em alguma c�
 - A tabela tem entre \`1\` e \`90\` linhas, e todas as linhas têm o mesmo número de colunas, entre \`1\` e \`90\`.
 - \`-30000 <= matrix[i][j] <= 30000\`
 - \`-30000 <= target <= 30000\`
-- Cada linha está em ordem não decrescente, e o primeiro valor de cada linha é maior que o último da linha anterior.
+- Lida linha por linha, a tabela nunca desce, e da última célula de uma linha para a primeira da seguinte o valor sempre sobe.
 
 ## Para ir além
 
