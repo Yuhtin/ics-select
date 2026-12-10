@@ -4,6 +4,7 @@ import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
+import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
@@ -39,4 +40,5 @@ export const PROBLEMS: ProblemSeed[] = [
   longestRepeatingCharacterReplacement,
   permutationInString,
   evaluateReversePolishNotation,
+  generateParentheses,
 ];
