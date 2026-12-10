@@ -32,18 +32,19 @@ function scrambled(length: number, alphabet: string, start: number): string {
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
 
-// 50000 scrambled letters, and a second string of 10^5 letters in which every
-// stretch of that size has the same letters except for one: the first string
-// backwards with its first letter replaced, written twice.
-const LONG_NEEDLE = scrambled(50_000, ALPHABET, 567);
+// 75000 scrambled letters, and a second string of 80000 letters in which
+// every stretch of that size has the same letters except for one: the first
+// string backwards with its first letter replaced, followed by its own first
+// 5000 letters again.
+const LONG_NEEDLE = scrambled(75_000, ALPHABET, 567);
 const BACKWARDS = LONG_NEEDLE.split('').reverse().join('');
 const ONE_LETTER_OFF = (BACKWARDS.startsWith('a') ? 'b' : 'a') + BACKWARDS.slice(1);
-const NEAR_MISSES = ONE_LETTER_OFF + ONE_LETTER_OFF;
+const NEAR_MISSES = ONE_LETTER_OFF + ONE_LETTER_OFF.slice(0, 5_000);
 
-// A search where the only stretch that matches is the last one: 50000
+// A search where the only stretch that matches is the last one: 5000
 // scrambled letters followed by the first string written backwards.
-const NEEDLE_AT_THE_END = scrambled(50_000, ALPHABET, 2_567);
-const HAYSTACK_WITH_ENDING = scrambled(50_000, ALPHABET, 3_567) + NEEDLE_AT_THE_END.split('').reverse().join('');
+const NEEDLE_AT_THE_END = scrambled(75_000, ALPHABET, 2_567);
+const HAYSTACK_WITH_ENDING = scrambled(5_000, ALPHABET, 3_567) + NEEDLE_AT_THE_END.split('').reverse().join('');
 
 // A short first string against 10^5 scrambled letters of a three-letter alphabet.
 const SHORT_NEEDLE = 'k'.repeat(14) + 'l';
@@ -176,6 +177,12 @@ Tempo \`O(len(s1) + len(s2))\`: cada comparação olha 26 posições, uma consta
     { args: ['abcdefghijklm', 'zzmlkjihgfedcbazz'], expected: true },
     { args: ['aaaaaaaab', 'aaaabaaaaaaaa'], expected: true },
     { args: ['aaaaaaaab', 'aaaabaaabaaaa'], expected: false },
+    { args: ['aehl', 'bcjk'], expected: false },
+    { args: ['aabcc', 'abbbc'], expected: false },
+    { args: ['aff', 'bbi'], expected: false },
+    { args: ['al', 'ij'], expected: false },
+    { args: ['afgqrw', 'bckmuv'], expected: false },
+    { args: ['bckmuv', 'xafgqrwx'], expected: false },
     { args: [LONG_NEEDLE, NEAR_MISSES], expected: hasPermutation(LONG_NEEDLE, NEAR_MISSES) },
     { args: [NEEDLE_AT_THE_END, HAYSTACK_WITH_ENDING], expected: hasPermutation(NEEDLE_AT_THE_END, HAYSTACK_WITH_ENDING) },
     { args: [SHORT_NEEDLE, THREE_LETTER_HAYSTACK], expected: hasPermutation(SHORT_NEEDLE, THREE_LETTER_HAYSTACK) },
