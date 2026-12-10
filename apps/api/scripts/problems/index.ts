@@ -20,6 +20,7 @@ import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-pho
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
+import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
@@ -83,4 +84,5 @@ export const PROBLEMS: ProblemSeed[] = [
   permutations,
   subsets,
   subsetsII,
+  medianOfTwoSortedArrays,
 ];
