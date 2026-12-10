@@ -11,6 +11,7 @@ import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorte
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { insertIntervalProblem } from './insert-interval';
+import { kokoEatingBananas } from './koko-eating-bananas';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
@@ -63,4 +64,5 @@ export const PROBLEMS: ProblemSeed[] = [
   largestRectangleInHistogram,
   binarySearch,
   findMinimumInRotatedSortedArray,
+  kokoEatingBananas,
 ];
