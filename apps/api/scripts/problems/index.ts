@@ -22,6 +22,7 @@ import { longestRepeatingCharacterReplacement } from './longest-repeating-charac
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
 import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
+import { minimumIntervalToIncludeEachQuery } from './minimum-interval-to-include-each-query';
 import { minimumWindowSubstring } from './minimum-window-substring';
 import { nQueens } from './n-queens';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
@@ -91,4 +92,5 @@ export const PROBLEMS: ProblemSeed[] = [
   palindromePartitioning,
   wordSearch,
   nQueens,
+  minimumIntervalToIncludeEachQuery,
 ];
