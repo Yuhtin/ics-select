@@ -13,6 +13,7 @@ import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorte
 import { findTheDuplicateNumber } from './find-the-duplicate-number';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
+import { happyNumber } from './happy-number';
 import { insertIntervalProblem } from './insert-interval';
 import { kokoEatingBananas } from './koko-eating-bananas';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
@@ -93,4 +94,5 @@ export const PROBLEMS: ProblemSeed[] = [
   wordSearch,
   nQueens,
   minimumIntervalToIncludeEachQuery,
+  happyNumber,
 ];
