@@ -7,6 +7,7 @@ import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
+import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorted-array';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { insertIntervalProblem } from './insert-interval';
@@ -61,4 +62,5 @@ export const PROBLEMS: ProblemSeed[] = [
   dailyTemperatures,
   largestRectangleInHistogram,
   binarySearch,
+  findMinimumInRotatedSortedArray,
 ];
