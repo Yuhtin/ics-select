@@ -8,6 +8,7 @@ import { containsDuplicate } from './contains-duplicate';
 import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
 import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorted-array';
+import { findTheDuplicateNumber } from './find-the-duplicate-number';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { insertIntervalProblem } from './insert-interval';
@@ -69,4 +70,5 @@ export const PROBLEMS: ProblemSeed[] = [
   kokoEatingBananas,
   searchInRotatedSortedArray,
   searchA2dMatrix,
+  findTheDuplicateNumber,
 ];
