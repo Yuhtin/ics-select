@@ -16,6 +16,7 @@ import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { slidingWindowMaximum } from './sliding-window-maximum';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { trappingRainWater } from './trapping-rain-water';
 import { twoSum } from './two-sum';
@@ -51,4 +52,5 @@ export const PROBLEMS: ProblemSeed[] = [
   nonOverlappingIntervals,
   trappingRainWater,
   minimumWindowSubstring,
+  slidingWindowMaximum,
 ];
