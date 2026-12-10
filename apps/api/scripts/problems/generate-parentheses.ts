@@ -74,12 +74,12 @@ Nenhuma sequência sai repetida: dois caminhos diferentes da recursão se separa
 
 A profundidade da recursão é \`2n\`. O tempo é proporcional ao tamanho da resposta: a quantidade de sequências é o \`n\`-ésimo número de Catalan (1, 1, 2, 5, 14, 42, ...), que cresce perto de \`4^n\`, e cada sequência tem \`2n\` caracteres.`,
   examples: [
-    { args: [3], expected: ['((()))', '(()())', '(())()', '()(())', '()()()'] },
-    { args: [1], expected: ['()'] },
+    { args: [2], expected: ['()()', '(())'] },
+    { args: [3], expected: ['()()()', '(())()', '()(())', '(()())', '((()))'] },
   ],
   battery: [
     { args: [0], expected: [''] },
-    { args: [2], expected: ['(())', '()()'] },
+    { args: [1], expected: ['()'] },
     { args: [4], expected: wellFormed(4) },
     { args: [5], expected: wellFormed(5) },
     { args: [6], expected: wellFormed(6) },
