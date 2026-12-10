@@ -11,6 +11,7 @@ import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
 import { mergeIntervalsProblem } from './merge-intervals';
+import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
@@ -49,4 +50,5 @@ export const PROBLEMS: ProblemSeed[] = [
   mergeIntervalsProblem,
   nonOverlappingIntervals,
   trappingRainWater,
+  minimumWindowSubstring,
 ];
