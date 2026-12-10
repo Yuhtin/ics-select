@@ -16,6 +16,7 @@ import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { happyNumber } from './happy-number';
 import { insertIntervalProblem } from './insert-interval';
+import { kClosestPointsToOrigin } from './k-closest-points-to-origin';
 import { kokoEatingBananas } from './koko-eating-bananas';
 import { kthLargestElementInAnArray } from './kth-largest-element-in-an-array';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
@@ -115,4 +116,5 @@ export const PROBLEMS: ProblemSeed[] = [
   redundantConnection,
   kthLargestElementInAnArray,
   lastStoneWeight,
+  kClosestPointsToOrigin,
 ];
