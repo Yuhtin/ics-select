@@ -39,6 +39,9 @@ const SCRAMBLED: number[] = (() => {
   });
 })();
 
+// Two walls of the greatest height, 3 * 10^4 columns apart, with nothing between them.
+const TWO_WALLS: number[] = Array.from({ length: 30_000 }, (_, i) => (i === 0 || i === 29_999 ? 200_000 : 0));
+
 export const trappingRainWater: ProblemSeed = {
   slug: 'trapping-rain-water',
   title: 'Trapping Rain Water',
@@ -54,7 +57,7 @@ Devolva quantas unidades de água ficam presas depois da chuva. Uma unidade é u
 ## Restrições
 
 - \`1 <= len(height) <= 6 * 10^4\`
-- \`0 <= height[i] <= 10^5\`
+- \`0 <= height[i] <= 2 * 10^5\`
 
 ## Para ir além
 
@@ -157,7 +160,12 @@ Tempo \`O(n)\`: cada passo move um ponteiro. Espaço extra \`O(1)\`.`,
     { args: [[9, 0, 8, 0, 9, 0, 7, 0, 9]], expected: 39 },
     { args: [[2, 0, 5, 0, 2, 0, 5, 0, 2]], expected: 17 },
     { args: [[10, 9, 8, 0, 8, 9, 10]], expected: 16 },
+    { args: [[200000, 0, 200000]], expected: 200000 },
+    { args: [[200000, 199999, 200000]], expected: 1 },
+    { args: [[0, 200000, 0, 0, 0, 200000, 0]], expected: 600000 },
+    { args: [[200000, 0, 0, 100000]], expected: 200000 },
     { args: [VALLEY], expected: trappedWater(VALLEY) },
     { args: [SCRAMBLED], expected: trappedWater(SCRAMBLED) },
+    { args: [TWO_WALLS], expected: trappedWater(TWO_WALLS) },
   ],
 };
