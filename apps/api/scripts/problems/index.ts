@@ -22,6 +22,7 @@ import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -67,4 +68,5 @@ export const PROBLEMS: ProblemSeed[] = [
   findMinimumInRotatedSortedArray,
   kokoEatingBananas,
   searchInRotatedSortedArray,
+  searchA2dMatrix,
 ];
