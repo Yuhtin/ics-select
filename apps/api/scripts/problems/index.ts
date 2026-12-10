@@ -24,6 +24,7 @@ import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
+import { palindromePartitioning } from './palindrome-partitioning';
 import { permutationInString } from './permutation-in-string';
 import { permutations } from './permutations';
 import { plusOne } from './plus-one';
@@ -85,4 +86,5 @@ export const PROBLEMS: ProblemSeed[] = [
   subsets,
   subsetsII,
   medianOfTwoSortedArrays,
+  palindromePartitioning,
 ];
