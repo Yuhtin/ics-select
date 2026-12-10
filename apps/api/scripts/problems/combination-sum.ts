@@ -11,7 +11,7 @@ export const combinationSum: ProblemSeed = {
 
 Um mesmo candidato pode entrar quantas vezes você quiser em uma combinação. Com \`candidates = [4, 3, 8]\` e \`target = 11\`, por exemplo, \`[4, 4, 3]\` vale (o \`4\` foi usado duas vezes) e \`[3, 8]\` também.
 
-Duas combinações que só mudam a ordem dos números são a mesma: \`[4, 4, 3]\`, \`[3, 4, 4]\` e \`[4, 3, 4]\` contam uma vez só. O que distingue uma combinação de outra é quantas vezes cada candidato aparece nela.
+Trocar a ordem dos números não cria uma combinação nova: \`[4, 4, 3]\`, \`[3, 4, 4]\` e \`[4, 3, 4]\` descrevem a mesma escolha, dois \`4\` e um \`3\`, e entram na resposta uma vez só. Já \`[3, 8]\` é outra combinação, porque a escolha de candidatos é outra.
 
 Devolva uma lista com todas as combinações diferentes, cada uma exatamente uma vez. A ordem das combinações na lista e a ordem dos números dentro de cada combinação não importam. Se nenhuma combinação chega a \`target\`, devolva a lista vazia.
 
@@ -21,7 +21,7 @@ Devolva uma lista com todas as combinações diferentes, cada uma exatamente uma
 - \`1 <= candidates[i] <= 60\`
 - Os valores de \`candidates\` são todos diferentes.
 - \`1 <= target <= 60\`
-- Em todos os testes a resposta tem no máximo 400 combinações.
+- Nenhum teste deste problema tem mais de 400 combinações na resposta.
 
 ## Para ir além
 
