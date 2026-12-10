@@ -1,7 +1,7 @@
 import type { ProblemSeed } from './types';
 
-// 10^4 values in ascending order with uneven gaps, from -10^5 up.
-const UNEVEN: number[] = Array.from({ length: 10_000 }, (_, i) => 20 * i - 100_000 + ((i * 7) % 13));
+// 12000 values in ascending order with uneven gaps, from -10^5 up.
+const UNEVEN: number[] = Array.from({ length: 12_000 }, (_, i) => 16 * i - 100_000 + ((i * 7) % 13));
 
 // 300 multiples of three, starting at -300.
 const THREES: number[] = Array.from({ length: 300 }, (_, i) => 3 * i - 300);
@@ -21,7 +21,7 @@ Em \`[-4, 0, 3, 8, 15]\`, o número \`8\` está no índice \`3\`. O número \`5\
 
 ## Restrições
 
-- \`1 <= len(nums) <= 10^4\`
+- \`1 <= len(nums) <= 12000\`
 - \`-10^5 <= nums[i] <= 10^5\`
 - \`-10^5 <= target <= 10^5\`
 - \`nums\` está em ordem estritamente crescente.
@@ -66,7 +66,7 @@ O meio já foi comparado, por isso fica fora do trecho novo nos dois casos. Isso
 
 A condição do laço é \`low <= high\`: com \`low == high\` o trecho ainda tem um elemento, que precisa ser comparado. Quando \`low\` passa de \`high\`, o trecho está vazio e \`target\` não está na lista.
 
-Tempo \`O(log n)\`: o trecho cai para menos da metade a cada passo, então uma lista de 10 mil elementos precisa de no máximo 14 comparações. Espaço extra \`O(1)\`.`,
+Tempo \`O(log n)\`: o trecho cai para menos da metade a cada passo, então uma lista de 12 mil elementos precisa de no máximo 14 comparações. Espaço extra \`O(1)\`.`,
   examples: [
     { args: [[-4, 0, 3, 8, 15], 8], expected: 3 },
     { args: [[2, 5, 7, 11], 6], expected: -1 },
@@ -145,6 +145,14 @@ Tempo \`O(log n)\`: o trecho cai para menos da metade a cada passo, então uma l
     { args: [[1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121, 144, 169], 144], expected: 11 },
     { args: [[1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121, 144, 169], 169], expected: 12 },
     { args: [[1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121, 144, 169], 50], expected: -1 },
+    { args: [[-3, 0], 0], expected: 1 },
+    { args: [[0, 5], 0], expected: 0 },
+    { args: [[-2, -1, 0], 0], expected: 2 },
+    { args: [[0, 5], 5], expected: 1 },
+    { args: [[-4, 0, 6, 9], 0], expected: 1 },
+    { args: [[-4, 0, 6, 9], -4], expected: 0 },
+    { args: [[0, 1, 2, 3, 4], 0], expected: 0 },
+    { args: [[-8, -5, 0], -8], expected: 0 },
     { args: [THREES, 597], expected: 299 },
     { args: [THREES, -300], expected: 0 },
     { args: [THREES, 333], expected: 211 },
@@ -155,7 +163,7 @@ Tempo \`O(log n)\`: o trecho cai para menos da metade a cada passo, então uma l
     { args: [ODDS, 1], expected: 0 },
     { args: [ODDS, 4_097], expected: 2_048 },
     { args: [ODDS, 4_096], expected: -1 },
-    { args: [UNEVEN, UNEVEN[9_999] ?? 0], expected: 9_999 },
+    { args: [UNEVEN, UNEVEN[11_999] ?? 0], expected: 11_999 },
     { args: [UNEVEN, UNEVEN[6_180] ?? 0], expected: 6_180 },
     { args: [UNEVEN, 15], expected: -1 },
   ],
