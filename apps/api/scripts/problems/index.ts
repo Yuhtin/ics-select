@@ -7,6 +7,7 @@ import { groupAnagrams } from './group-anagrams';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
+import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -35,4 +36,5 @@ export const PROBLEMS: ProblemSeed[] = [
   validSudoku,
   longestSubstringWithoutRepeatingCharacters,
   longestRepeatingCharacterReplacement,
+  permutationInString,
 ];
