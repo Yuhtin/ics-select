@@ -24,6 +24,7 @@ import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
+import { permutations } from './permutations';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { searchA2dMatrix } from './search-a-2d-matrix';
@@ -77,4 +78,5 @@ export const PROBLEMS: ProblemSeed[] = [
   combinationSum,
   combinationSumII,
   letterCombinationsOfAPhoneNumber,
+  permutations,
 ];
