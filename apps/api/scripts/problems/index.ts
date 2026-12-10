@@ -19,6 +19,7 @@ import { insertIntervalProblem } from './insert-interval';
 import { kokoEatingBananas } from './koko-eating-bananas';
 import { kthLargestElementInAnArray } from './kth-largest-element-in-an-array';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
+import { lastStoneWeight } from './last-stone-weight';
 import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-phone-number';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
@@ -113,4 +114,5 @@ export const PROBLEMS: ProblemSeed[] = [
   courseSchedule,
   redundantConnection,
   kthLargestElementInAnArray,
+  lastStoneWeight,
 ];
