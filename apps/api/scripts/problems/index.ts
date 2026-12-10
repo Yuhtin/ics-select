@@ -42,6 +42,7 @@ import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
 import { validParentheses } from './valid-parentheses';
 import { validSudoku } from './valid-sudoku';
+import { wordSearch } from './word-search';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -87,4 +88,5 @@ export const PROBLEMS: ProblemSeed[] = [
   subsetsII,
   medianOfTwoSortedArrays,
   palindromePartitioning,
+  wordSearch,
 ];
