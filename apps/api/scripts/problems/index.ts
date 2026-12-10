@@ -25,6 +25,7 @@ import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumIntervalToIncludeEachQuery } from './minimum-interval-to-include-each-query';
 import { minimumWindowSubstring } from './minimum-window-substring';
+import { multiplyStrings } from './multiply-strings';
 import { nQueens } from './n-queens';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { palindromePartitioning } from './palindrome-partitioning';
@@ -95,4 +96,5 @@ export const PROBLEMS: ProblemSeed[] = [
   nQueens,
   minimumIntervalToIncludeEachQuery,
   happyNumber,
+  multiplyStrings,
 ];
