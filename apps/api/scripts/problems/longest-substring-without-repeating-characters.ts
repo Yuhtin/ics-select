@@ -15,14 +15,13 @@ function longestWithoutRepeats(s: string): number {
   return best;
 }
 
-// 10^5 characters over 20000 different letters (U+4E00 onwards). The first
-// half cycles through the first 12000 letters; the second half cycles through
-// the last 12000. Every stretch without repetition is thousands of
-// characters long.
+// 10^5 characters over 5000 different letters (U+4E00 onwards). The first
+// half cycles through the first 3000 letters; the second half cycles through
+// the last 3000. The longest stretch without repetition crosses the middle.
 const letter = (k: number): string => String.fromCharCode(0x4e00 + k);
 const WIDE_ALPHABET =
-  Array.from({ length: 50_000 }, (_, i) => letter(i % 12_000)).join('') +
-  Array.from({ length: 50_000 }, (_, i) => letter(8_000 + (i % 12_000))).join('');
+  Array.from({ length: 50_000 }, (_, i) => letter(i % 3_000)).join('') +
+  Array.from({ length: 50_000 }, (_, i) => letter(2_000 + (i % 3_000))).join('');
 
 // 10^5 scrambled characters from space to "~".
 const SCRAMBLED = (() => {
@@ -121,6 +120,8 @@ Tempo \`O(n)\`: cada caractere é visitado uma vez, com operações de dicionár
     { args: ['ação'], expected: 4 },
     { args: ['ññ'], expected: 1 },
     { args: ['áaàâã'], expected: 5 },
+    { args: ['αβγα'], expected: 3 },
+    { args: ['a😀b😀c'], expected: 3 },
     { args: ['abcabd'], expected: 4 },
     { args: ['abcdabcde'], expected: 5 },
     { args: ['aabcdd'], expected: 4 },
