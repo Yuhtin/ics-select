@@ -11,7 +11,7 @@ export const multiplyStrings: ProblemSeed = {
 
 Por exemplo, \`multiply("12", "34")\` devolve \`"408"\`, e \`multiply("250", "40")\` devolve \`"10000"\`.
 
-Os números de entrada não têm zeros à esquerda, a não ser o próprio \`"0"\`. O resultado segue a mesma regra: \`"0"\` quando o produto é zero, e nenhum zero sobrando na frente nos outros casos.
+Nenhuma das entradas começa com o dígito zero, salvo quando ela é exatamente \`"0"\`. Escreva a resposta do mesmo jeito: um produto igual a zero vira \`"0"\`, e qualquer outro começa por um dígito de 1 a 9.
 
 ## Restrições
 
