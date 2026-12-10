@@ -12,7 +12,8 @@ echo "[entrypoint] Migrations complete. Starting API..."
 # Set SKIP_PROBLEMS_SEED=1 to start without it.
 if [ "${SKIP_PROBLEMS_SEED:-0}" != "1" ] && [ -f dist/scripts/seed-problems.js ]; then
   echo "[entrypoint] Seeding the coding problems beside the API..."
-  node dist/scripts/seed-problems.js &
+  # Waits for the API to finish starting, so the two do not peak together.
+  (sleep "${PROBLEMS_SEED_DELAY_SECONDS:-20}"; exec node dist/scripts/seed-problems.js) &
 else
   echo "[entrypoint] Coding problems seed skipped."
 fi
