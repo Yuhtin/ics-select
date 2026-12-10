@@ -17,6 +17,7 @@ import { groupAnagrams } from './group-anagrams';
 import { happyNumber } from './happy-number';
 import { insertIntervalProblem } from './insert-interval';
 import { kokoEatingBananas } from './koko-eating-bananas';
+import { kthLargestElementInAnArray } from './kth-largest-element-in-an-array';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
 import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-phone-number';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
@@ -111,4 +112,5 @@ export const PROBLEMS: ProblemSeed[] = [
   pacificAtlanticWaterFlow,
   courseSchedule,
   redundantConnection,
+  kthLargestElementInAnArray,
 ];
