@@ -4,6 +4,7 @@ import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { carFleet } from './car-fleet';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
+import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
@@ -55,4 +56,5 @@ export const PROBLEMS: ProblemSeed[] = [
   minimumWindowSubstring,
   slidingWindowMaximum,
   carFleet,
+  dailyTemperatures,
 ];
