@@ -7,6 +7,7 @@ import { combinationSum } from './combination-sum';
 import { combinationSumII } from './combination-sum-ii';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
+import { courseSchedule } from './course-schedule';
 import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
 import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorted-array';
@@ -107,4 +108,5 @@ export const PROBLEMS: ProblemSeed[] = [
   maxAreaOfIsland,
   rottingOranges,
   pacificAtlanticWaterFlow,
+  courseSchedule,
 ];
