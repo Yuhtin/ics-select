@@ -3,6 +3,7 @@ import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { binarySearch } from './binary-search';
 import { carFleet } from './car-fleet';
+import { combinationSum } from './combination-sum';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { dailyTemperatures } from './daily-temperatures';
@@ -71,4 +72,5 @@ export const PROBLEMS: ProblemSeed[] = [
   searchInRotatedSortedArray,
   searchA2dMatrix,
   findTheDuplicateNumber,
+  combinationSum,
 ];
