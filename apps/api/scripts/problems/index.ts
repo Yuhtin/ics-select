@@ -35,6 +35,7 @@ import { permutationInString } from './permutation-in-string';
 import { permutations } from './permutations';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { rottingOranges } from './rotting-oranges';
 import { searchA2dMatrix } from './search-a-2d-matrix';
 import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
@@ -103,4 +104,5 @@ export const PROBLEMS: ProblemSeed[] = [
   spiralMatrix,
   numberOfIslands,
   maxAreaOfIsland,
+  rottingOranges,
 ];
