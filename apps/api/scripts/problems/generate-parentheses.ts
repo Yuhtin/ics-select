@@ -8,8 +8,8 @@ function wellFormed(n: number): string[] {
       sequences.push(text);
       return;
     }
-    if (opened < n) extend(`${text}(`, opened + 1, closed);
     if (closed < opened) extend(`${text})`, opened, closed + 1);
+    if (opened < n) extend(`${text}(`, opened + 1, closed);
   };
   extend('', 0, 0);
   return sequences;
@@ -55,18 +55,18 @@ Gerar todas as strings de \`2n\` parênteses e descartar as mal formadas funcion
         if closed == n:
             sequences.append(prefix)
             return
-        if opened < n:
-            extend(prefix + "(", opened + 1, closed)
         if closed < opened:
             extend(prefix + ")", opened, closed + 1)
+        if opened < n:
+            extend(prefix + "(", opened + 1, closed)
 
     extend("", 0, 0)
     return sequences
 `,
   solutionExplanation: `A sequência é construída da esquerda para a direita, e a função \`extend\` recebe o que já foi escrito mais dois contadores: quantos \`(\` e quantos \`)\` o prefixo tem. Em cada chamada há até duas continuações:
 
-- abrir um parêntese, se ainda não foram usados os \`n\` disponíveis (\`opened < n\`);
-- fechar um parêntese, se existe algum aberto esperando (\`closed < opened\`).
+- fechar um parêntese, se existe algum aberto esperando (\`closed < opened\`);
+- abrir um parêntese, se ainda não foram usados os \`n\` disponíveis (\`opened < n\`).
 
 Essas duas regras são exatamente a definição de sequência bem formada aplicada a cada prefixo. Por isso a recursão nunca escreve um prefixo sem conserto, e todo prefixo que ela escreve pode ser completado. Quando \`closed\` chega a \`n\`, todos os pares foram abertos e fechados e a sequência está pronta.
 
@@ -75,7 +75,7 @@ Nenhuma sequência sai repetida: dois caminhos diferentes da recursão se separa
 A profundidade da recursão é \`2n\`. O tempo é proporcional ao tamanho da resposta: a quantidade de sequências é o \`n\`-ésimo número de Catalan (1, 1, 2, 5, 14, 42, ...), que cresce perto de \`4^n\`, e cada sequência tem \`2n\` caracteres.`,
   examples: [
     { args: [2], expected: ['()()', '(())'] },
-    { args: [3], expected: ['()()()', '(())()', '()(())', '(()())', '((()))'] },
+    { args: [3], expected: ['()()()', '()(())', '(())()', '(()())', '((()))'] },
   ],
   battery: [
     { args: [0], expected: [''] },
