@@ -16,6 +16,7 @@ import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
+import { trappingRainWater } from './trapping-rain-water';
 import { twoSum } from './two-sum';
 import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
@@ -47,4 +48,5 @@ export const PROBLEMS: ProblemSeed[] = [
   insertIntervalProblem,
   mergeIntervalsProblem,
   nonOverlappingIntervals,
+  trappingRainWater,
 ];
