@@ -1,6 +1,7 @@
 import type { ProblemSeed } from './types';
 import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
+import { carFleet } from './car-fleet';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
@@ -53,4 +54,5 @@ export const PROBLEMS: ProblemSeed[] = [
   trappingRainWater,
   minimumWindowSubstring,
   slidingWindowMaximum,
+  carFleet,
 ];
