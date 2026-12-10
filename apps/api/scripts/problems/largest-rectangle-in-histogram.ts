@@ -34,6 +34,9 @@ const SCRAMBLED: number[] = (() => {
   });
 })();
 
+// 2200 bars of the greatest height.
+const WALL: number[] = Array.from({ length: 2_200 }, () => 1_000_000);
+
 export const largestRectangleInHistogram: ProblemSeed = {
   slug: 'largest-rectangle-in-histogram',
   title: 'Largest Rectangle in Histogram',
@@ -52,11 +55,13 @@ Em \`[3, 5, 4, 1, 2]\`, o melhor retângulo ocupa as três primeiras barras com 
 ## Restrições
 
 - \`1 <= len(heights) <= 6 * 10^4\`
-- \`0 <= heights[i] <= 10^5\`
+- \`0 <= heights[i] <= 10^6\`
 
 ## Para ir além
 
-Testar todo par de barra inicial e barra final custa \`O(n²)\`. Existe uma solução \`O(n)\` que olha para cada barra e pergunta até onde um retângulo com a altura dela consegue se estender para cada lado.`,
+Testar todo par de barra inicial e barra final custa \`O(n²)\`. Existe uma solução \`O(n)\` que olha para cada barra e pergunta até onde um retângulo com a altura dela consegue se estender para cada lado.
+
+Os testes incluem listas longas em que as alturas sobem como uma escada. Nelas, uma função recursiva que faz uma chamada dentro da outra para cada barra passa do limite de profundidade do Python; prefira uma solução com laços.`,
   functionName: 'largest_rectangle_area',
   params: [{ name: 'heights', type: 'list[int]' }],
   returnType: 'int',
@@ -167,8 +172,13 @@ Tempo \`O(n)\`: cada barra entra na pilha uma vez e sai uma vez. Espaço \`O(n)\
     { args: [[1, 2, 2, 3, 3, 3, 2, 2, 1]], expected: 14 },
     { args: [[3, 3, 3, 2, 2, 1, 1, 1, 1, 1, 1]], expected: 11 },
     { args: [[0, 0, 0, 1, 0, 0]], expected: 1 },
+    { args: [[1000000]], expected: 1000000 },
+    { args: [[1000000, 1000000]], expected: 2000000 },
+    { args: [[1000000, 0, 999999]], expected: 1000000 },
+    { args: [[1, 1000000, 1]], expected: 1000000 },
     { args: [STAIRS_UP], expected: largestRectangle(STAIRS_UP) },
     { args: [STAIRS_DOWN], expected: largestRectangle(STAIRS_DOWN) },
     { args: [SCRAMBLED], expected: largestRectangle(SCRAMBLED) },
+    { args: [WALL], expected: largestRectangle(WALL) },
   ],
 };
