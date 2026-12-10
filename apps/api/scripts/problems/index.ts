@@ -28,6 +28,7 @@ import { minimumWindowSubstring } from './minimum-window-substring';
 import { multiplyStrings } from './multiply-strings';
 import { nQueens } from './n-queens';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
+import { numberOfIslands } from './number-of-islands';
 import { palindromePartitioning } from './palindrome-partitioning';
 import { permutationInString } from './permutation-in-string';
 import { permutations } from './permutations';
@@ -99,4 +100,5 @@ export const PROBLEMS: ProblemSeed[] = [
   happyNumber,
   multiplyStrings,
   spiralMatrix,
+  numberOfIslands,
 ];
