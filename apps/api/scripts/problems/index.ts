@@ -3,16 +3,20 @@ import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { binarySearch } from './binary-search';
 import { carFleet } from './car-fleet';
+import { combinationSum } from './combination-sum';
+import { combinationSumII } from './combination-sum-ii';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
 import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
 import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorted-array';
+import { findTheDuplicateNumber } from './find-the-duplicate-number';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { insertIntervalProblem } from './insert-interval';
 import { kokoEatingBananas } from './koko-eating-bananas';
 import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
+import { letterCombinationsOfAPhoneNumber } from './letter-combinations-of-a-phone-number';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
@@ -20,9 +24,14 @@ import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
+import { permutations } from './permutations';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { searchA2dMatrix } from './search-a-2d-matrix';
+import { searchInRotatedSortedArray } from './search-in-rotated-sorted-array';
 import { slidingWindowMaximum } from './sliding-window-maximum';
+import { subsets } from './subsets';
+import { subsetsII } from './subsets-ii';
 import { topKFrequentElements } from './top-k-frequent-elements';
 import { trappingRainWater } from './trapping-rain-water';
 import { twoSum } from './two-sum';
@@ -65,4 +74,13 @@ export const PROBLEMS: ProblemSeed[] = [
   binarySearch,
   findMinimumInRotatedSortedArray,
   kokoEatingBananas,
+  searchInRotatedSortedArray,
+  searchA2dMatrix,
+  findTheDuplicateNumber,
+  combinationSum,
+  combinationSumII,
+  letterCombinationsOfAPhoneNumber,
+  permutations,
+  subsets,
+  subsetsII,
 ];
