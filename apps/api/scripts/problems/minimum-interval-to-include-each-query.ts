@@ -101,7 +101,7 @@ Trechos podem se sobrepor, um pode ficar dentro do outro, e o mesmo trecho ou o 
 ## Restrições
 
 - Até \`40000\` trechos e até \`40000\` perguntas, pelo menos um de cada.
-- \`1 <= start <= end <= 10^7\` em todo trecho, e \`1 <= queries[j] <= 10^7\`.
+- \`1 <= start <= end <= 2 · 10^7\` em todo trecho, e \`1 <= queries[j] <= 2 · 10^7\`.
 
 ## Para ir além
 
@@ -169,6 +169,11 @@ Tempo \`O(n log n + q log q)\`, com \`n\` trechos e \`q\` perguntas: as duas ord
     { args: [[[1, 10000000]], [1]], expected: [10000000] },
     { args: [[[9999999, 10000000]], [10000000, 1, 9999999]], expected: [2, -1, 2] },
     { args: [[[1, 2]], [10000000]], expected: [-1] },
+    { args: [[[20000000, 20000000]], [20000000, 19999999]], expected: [1, -1] },
+    { args: [[[1, 20000000]], [20000000, 1, 10000000]], expected: [20000000, 20000000, 20000000] },
+    { args: [[[1, 20000000], [10000000, 20000000]], [20000000, 9999999]], expected: [10000001, 20000000] },
+    { args: [[[19999990, 20000000], [1, 1]], [20000000, 1, 2]], expected: [11, 1, -1] },
+    { args: [[[5, 6]], [20000000]], expected: [-1] },
     // the size counts both ends
     { args: [[[3, 4], [1, 9]], [3, 4]], expected: [2, 2] },
     { args: [[[5, 5], [5, 6]], [5, 6]], expected: [1, 2] },
