@@ -1,21 +1,30 @@
 import type { ProblemSeed } from './types';
 import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
+import { binarySearch } from './binary-search';
+import { carFleet } from './car-fleet';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
+import { dailyTemperatures } from './daily-temperatures';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
+import { findMinimumInRotatedSortedArray } from './find-minimum-in-rotated-sorted-array';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
 import { insertIntervalProblem } from './insert-interval';
+import { kokoEatingBananas } from './koko-eating-bananas';
+import { largestRectangleInHistogram } from './largest-rectangle-in-histogram';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
 import { mergeIntervalsProblem } from './merge-intervals';
+import { minimumWindowSubstring } from './minimum-window-substring';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
+import { slidingWindowMaximum } from './sliding-window-maximum';
 import { topKFrequentElements } from './top-k-frequent-elements';
+import { trappingRainWater } from './trapping-rain-water';
 import { twoSum } from './two-sum';
 import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
@@ -47,4 +56,13 @@ export const PROBLEMS: ProblemSeed[] = [
   insertIntervalProblem,
   mergeIntervalsProblem,
   nonOverlappingIntervals,
+  trappingRainWater,
+  minimumWindowSubstring,
+  slidingWindowMaximum,
+  carFleet,
+  dailyTemperatures,
+  largestRectangleInHistogram,
+  binarySearch,
+  findMinimumInRotatedSortedArray,
+  kokoEatingBananas,
 ];
