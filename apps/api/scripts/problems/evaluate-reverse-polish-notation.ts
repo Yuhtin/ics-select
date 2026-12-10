@@ -69,7 +69,7 @@ A expressão é sempre válida: todo operador encontra dois valores, no fim sobr
 ## Restrições
 
 - \`1 <= len(tokens) <= 300\`
-- Cada número está entre \`-200\` e \`200\`.
+- Cada número está entre \`-500\` e \`500\`.
 - O resultado de cada operação, do começo ao fim da conta, fica entre \`-10^9\` e \`10^9\`.`,
   functionName: 'eval_rpn',
   params: [{ name: 'tokens', type: 'list[str]' }],
@@ -180,6 +180,12 @@ Tempo \`O(n)\`: cada item é processado uma vez, com operações de pilha de cus
     { args: [['1', '1', '-', '9', '*']], expected: 0 },
     { args: [['17', '5', '3', '-', '/', '4', '1', '-', '/']], expected: 2 },
     { args: [['-11', '3', '/', '-11', '-3', '/', '-', '11', '-3', '/', '-']], expected: -3 },
+    { args: [['1', '200', '200', '*', '/']], expected: 0 },
+    { args: [['-1', '200', '200', '*', '/']], expected: 0 },
+    { args: [['3', '500', '500', '*', '/', '7', '+']], expected: 7 },
+    { args: [['500', '500', '*', '500', '*', '8', '*']], expected: 1000000000 },
+    { args: [['-500', '500', '*', '500', '*', '8', '*']], expected: -1000000000 },
+    { args: [['500', '-500', '-', '-500', '/']], expected: -2 },
     { args: [RUNNING_VALUE], expected: evaluate(RUNNING_VALUE) },
     { args: [NUMBERS_FIRST], expected: evaluate(NUMBERS_FIRST) },
     { args: [TWO_BY_TWO], expected: evaluate(TWO_BY_TWO) },
