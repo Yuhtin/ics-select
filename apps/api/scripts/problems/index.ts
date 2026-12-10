@@ -3,8 +3,16 @@ import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
+import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
+import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
+import { insertIntervalProblem } from './insert-interval';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
+import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
+import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
+import { mergeIntervalsProblem } from './merge-intervals';
+import { nonOverlappingIntervals } from './non-overlapping-intervals';
+import { permutationInString } from './permutation-in-string';
 import { plusOne } from './plus-one';
 import { productOfArrayExceptSelf } from './product-of-array-except-self';
 import { topKFrequentElements } from './top-k-frequent-elements';
@@ -13,6 +21,7 @@ import { twoSumII } from './two-sum-ii-input-array-is-sorted';
 import { validAnagram } from './valid-anagram';
 import { validPalindrome } from './valid-palindrome';
 import { validParentheses } from './valid-parentheses';
+import { validSudoku } from './valid-sudoku';
 
 export const PROBLEMS: ProblemSeed[] = [
   twoSum,
@@ -29,4 +38,13 @@ export const PROBLEMS: ProblemSeed[] = [
   containerWithMostWater,
   twoSumII,
   threeSum,
+  validSudoku,
+  longestSubstringWithoutRepeatingCharacters,
+  longestRepeatingCharacterReplacement,
+  permutationInString,
+  evaluateReversePolishNotation,
+  generateParentheses,
+  insertIntervalProblem,
+  mergeIntervalsProblem,
+  nonOverlappingIntervals,
 ];
