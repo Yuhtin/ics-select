@@ -16,12 +16,12 @@ function fleetsArriving(target: number, position: number[], speed: number[]): nu
   return fleets;
 }
 
-// 6 * 10^4 cars filling every kilometre of a 6 * 10^4 km road, listed in
-// scrambled order. The 10^4 cars farthest from the destination drive at 1
-// and the others at 9, except the one at kilometre 34999, which drives at 1
-// and holds back the 24999 cars right behind it.
-const FULL_ROAD_POSITION: number[] = Array.from({ length: 60_000 }, (_, i) => (i * 7_919) % 60_000);
-const FULL_ROAD_SPEED: number[] = FULL_ROAD_POSITION.map((p) => (p < 10_000 || p === 34_999 ? 1 : 9));
+// 52000 cars filling every kilometre of a 52000 km road, listed in
+// scrambled order. The 8700 cars farthest from the destination drive at 1
+// and the others at 9, except the one at kilometre 30349, which drives at 1
+// and holds back the 21649 cars right behind it.
+const FULL_ROAD_POSITION: number[] = Array.from({ length: 52_000 }, (_, i) => (i * 7_919) % 52_000);
+const FULL_ROAD_SPEED: number[] = FULL_ROAD_POSITION.map((p) => (p < 8_700 || p === 30_349 ? 1 : 9));
 
 // 1500 cars spread over a 10^6 km road, with scrambled speeds up to 10^6.
 const LONG_ROAD_POSITION: number[] = Array.from({ length: 1_500 }, (_, i) => (i * 664_579) % 1_000_000);
@@ -47,10 +47,10 @@ Devolva quantos comboios chegam ao destino.
 
 ## Restrições
 
-- \`1 <= len(position) == len(speed) <= 6 * 10^4\`
-- \`1 <= target <= 10^6\`
+- \`1 <= len(position) == len(speed) <= 52000\`
+- \`1 <= target <= 2 * 10^6\`
 - \`0 <= position[i] < target\`, e todos os valores de \`position\` são diferentes.
-- \`1 <= speed[i] <= 10^6\`
+- \`1 <= speed[i] <= 2 * 10^6\`
 - Todos os valores são inteiros, mas os tempos de viagem podem não ser.
 
 ## Para ir além
@@ -179,9 +179,16 @@ Tempo \`O(n log n)\`, dominado pela ordenação; a passada é \`O(n)\`. Espaço 
     { args: [1000000, [0, 500000, 750000], [4, 2, 3]], expected: 2 },
     { args: [1000000, [0, 1, 2, 3], [1000000, 999999, 999998, 999997]], expected: 1 },
     { args: [1000000, [3, 2, 1, 0], [333333, 333334, 333335, 333336]], expected: 1 },
+    { args: [2000000, [0], [1]], expected: 1 },
+    { args: [2000000, [1999999], [2000000]], expected: 1 },
+    { args: [2000000, [0, 1], [2000000, 1999999]], expected: 1 },
+    { args: [2000000, [0, 1], [1999999, 2000000]], expected: 2 },
+    { args: [2000000, [0, 1999999], [2000000, 1]], expected: 1 },
+    { args: [2000000, [0, 1999999], [1999999, 1]], expected: 2 },
+    { args: [2000000, [0, 1000000, 1500000], [4, 2, 1]], expected: 1 },
     {
-      args: [60_000, FULL_ROAD_POSITION, FULL_ROAD_SPEED],
-      expected: fleetsArriving(60_000, FULL_ROAD_POSITION, FULL_ROAD_SPEED),
+      args: [52_000, FULL_ROAD_POSITION, FULL_ROAD_SPEED],
+      expected: fleetsArriving(52_000, FULL_ROAD_POSITION, FULL_ROAD_SPEED),
     },
     {
       args: [1_000_000, LONG_ROAD_POSITION, LONG_ROAD_SPEED],
