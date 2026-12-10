@@ -24,24 +24,21 @@ export const findTheDuplicateNumber: ProblemSeed = {
     title: 'LeetCode 287 — Find The Duplicate Number',
     url: 'https://leetcode.com/problems/find-the-duplicate-number/',
   },
-  statement: `A lista \`nums\` tem \`n + 1\` inteiros, e cada um deles está entre \`1\` e \`n\`. Como há mais posições do que valores possíveis, algum valor tem de aparecer mais de uma vez. Aqui, exatamente um valor se repete; todos os outros aparecem no máximo uma vez.
+  statement: `Uma bilheteria vende ingressos numerados de \`1\` a \`n\`. No fim do dia, a pilha de canhotos \`nums\` tem \`n + 1\` canhotos, um a mais do que os números que existem, porque a gráfica imprimiu uma das numerações mais de uma vez. Esse número pode estar em dois canhotos ou em vários. Qualquer outro número está em no máximo um canhoto, e por isso alguns números podem nem aparecer na pilha.
 
-O valor repetido pode aparecer duas vezes ou mais. Em \`[4, 1, 4, 4, 2]\`, por exemplo, \`n\` é \`4\`, o \`4\` aparece três vezes e o \`3\` não aparece.
+Em \`[4, 1, 4, 4, 2]\`, por exemplo, há cinco canhotos de ingressos numerados de \`1\` a \`4\`: o \`4\` foi impresso três vezes e o \`3\` não aparece.
 
-Devolva o valor que se repete.
+Devolva o número impresso mais de uma vez.
 
 Sua função não pode alterar \`nums\`: ao terminar, a lista precisa estar exatamente como chegou. O juiz confere isso, e uma solução que ordena a lista no lugar, ou que troca o sinal de elementos e não desfaz a troca, recebe uma violação de regra, mesmo que devolva o valor certo.
 
 ## Restrições
 
-- \`1 <= n <= 80000\`
-- \`len(nums) == n + 1\`
-- \`1 <= nums[i] <= n\`
-- Exatamente um valor aparece mais de uma vez.
+- \`1 <= n <= 80000\`, e a pilha tem sempre \`n + 1\` canhotos, cada um com um número de \`1\` a \`n\`, em que só um número se repete.
 
 ## Para ir além
 
-Comparar cada elemento com todos os outros leva tempo quadrático, lento demais para as listas maiores. Guardar os valores já vistos em um conjunto resolve em tempo linear, mas usa memória extra proporcional a \`n\`. O desafio clássico é resolver sem alterar a lista e com memória extra constante, só algumas variáveis inteiras. Uma pista: leia cada valor como o endereço de outra posição da lista e veja o que acontece quando você vai seguindo esses endereços a partir da posição \`0\`.`,
+Comparar cada canhoto com todos os outros funciona, mas leva tempo quadrático. Um conjunto com os números já vistos dá tempo linear, ao preço de uma memória que cresce com a pilha. Dá para chegar ao tempo linear usando só algumas variáveis inteiras, e sem mexer na lista? Pense no número de cada canhoto como o endereço de outra posição da pilha e siga esses endereços a partir da posição \`0\`.`,
   functionName: 'find_duplicate',
   params: [{ name: 'nums', type: 'list[int]' }],
   returnType: 'int',
@@ -357,6 +354,6 @@ A lista só é lida, nunca alterada. Tempo \`O(n)\`: cada fase dá um número de
     { args: [withCopyAfter(scrambled(1_000, 377), 999)], expected: 624 },
     { args: [withCopyAt(scrambled(1_000, 377), 0, 1_000)], expected: 1_000 },
     { args: [chain(1_000, 500)], expected: 500 },
-    { args: [withCopyAfter(scrambled(80_000, 13), 79_999)], expected: 79_988 },
+    { args: [withCopyAt(scrambled(80_000, 29), 56_569, 39_500)], expected: 39_500 },
   ],
 };
