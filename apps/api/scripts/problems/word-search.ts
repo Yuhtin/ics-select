@@ -9,11 +9,7 @@ export const wordSearch: ProblemSeed = {
   },
   statement: `Num caça-palavras, as letras ficam em uma grade \`board\`, uma letra por casa. Você quer saber se a palavra \`word\` pode ser traçada na grade.
 
-Traçar a palavra é escolher uma casa para cada letra, na ordem da palavra, de modo que:
-
-- cada casa escolhida tem a letra correspondente da palavra;
-- duas letras seguidas da palavra ficam em casas vizinhas na horizontal ou na vertical (diagonal não vale, e a grade não dá a volta de uma borda para a outra);
-- nenhuma casa é usada mais de uma vez na mesma palavra.
+Para traçar a palavra, parta de uma casa que tenha a primeira letra e ande, uma letra por vez, até uma casa vizinha que tenha a letra seguinte. Vizinha quer dizer logo acima, abaixo, à esquerda ou à direita: diagonais não contam, e a grade não emenda uma borda na outra. O caminho também não pode passar duas vezes pela mesma casa, mesmo quando a palavra repete uma letra.
 
 Devolva \`True\` se der para traçar \`word\` e \`False\` caso contrário.
 
