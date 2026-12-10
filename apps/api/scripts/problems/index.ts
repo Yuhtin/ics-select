@@ -6,6 +6,7 @@ import { containsDuplicate } from './contains-duplicate';
 import { evaluateReversePolishNotation } from './evaluate-reverse-polish-notation';
 import { generateParentheses } from './generate-parentheses';
 import { groupAnagrams } from './group-anagrams';
+import { insertIntervalProblem } from './insert-interval';
 import { longestConsecutiveSequence } from './longest-consecutive-sequence';
 import { longestRepeatingCharacterReplacement } from './longest-repeating-character-replacement';
 import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-without-repeating-characters';
@@ -41,4 +42,5 @@ export const PROBLEMS: ProblemSeed[] = [
   permutationInString,
   evaluateReversePolishNotation,
   generateParentheses,
+  insertIntervalProblem,
 ];
