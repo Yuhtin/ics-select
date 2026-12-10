@@ -23,6 +23,7 @@ import { longestSubstringWithoutRepeatingCharacters } from './longest-substring-
 import { medianOfTwoSortedArrays } from './median-of-two-sorted-arrays';
 import { mergeIntervalsProblem } from './merge-intervals';
 import { minimumWindowSubstring } from './minimum-window-substring';
+import { nQueens } from './n-queens';
 import { nonOverlappingIntervals } from './non-overlapping-intervals';
 import { palindromePartitioning } from './palindrome-partitioning';
 import { permutationInString } from './permutation-in-string';
@@ -89,4 +90,5 @@ export const PROBLEMS: ProblemSeed[] = [
   medianOfTwoSortedArrays,
   palindromePartitioning,
   wordSearch,
+  nQueens,
 ];
