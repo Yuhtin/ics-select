@@ -22,10 +22,11 @@ function insertInterval(intervals: Interval[], added: Interval): Interval[] {
   return [...result, ...intervals.slice(i)];
 }
 
-// 10^4 intervals of the same size at regular distances. The new interval
-// starts inside one of them, ends inside another and covers thousands in between.
-const EVENLY_SPACED: Interval[] = Array.from({ length: 10_000 }, (_, i) => [10 * i, 10 * i + 6]);
-const WIDE_INTERVAL: Interval = [20_003, 80_001];
+// 5000 intervals of the same size at regular distances, up to the largest
+// allowed coordinate. The new interval starts inside one of them, ends
+// inside another and covers thousands in between.
+const EVENLY_SPACED: Interval[] = Array.from({ length: 5_000 }, (_, i) => [200 * i, 200 * i + 120]);
+const WIDE_INTERVAL: Interval = [200_050, 800_010];
 
 // 4000 intervals with scrambled sizes and distances. The new interval fits
 // in the gap between two of them, close to the end, without touching either.
@@ -59,8 +60,8 @@ Devolva a lista resultante, em ordem crescente de início. Cada intervalo da res
 
 ## Restrições
 
-- \`0 <= len(intervals) <= 10^4\`
-- \`0 <= início <= fim <= 10^5\`, em \`intervals\` e em \`new_interval\`
+- \`0 <= len(intervals) <= 5000\`
+- \`0 <= início <= fim <= 10^6\`, em \`intervals\` e em \`new_interval\`
 - \`intervals[i][1] < intervals[i + 1][0]\`: a lista vem ordenada e sem intervalos que se encostam.
 
 ## Para ir além
@@ -166,6 +167,9 @@ Tempo \`O(n)\`: cada intervalo é visitado uma vez. Espaço \`O(n)\` para a list
     { args: [[[0, 100000]], [5, 9]], expected: [[0, 100000]] },
     { args: [[[99990, 99995]], [99995, 100000]], expected: [[99990, 100000]] },
     { args: [[[0, 1], [50000, 50001]], [2, 49999]], expected: [[0, 1], [2, 49999], [50000, 50001]] },
+    { args: [[[0, 1000000]], [0, 0]], expected: [[0, 1000000]] },
+    { args: [[[0, 0], [999990, 999995]], [999996, 1000000]], expected: [[0, 0], [999990, 999995], [999996, 1000000]] },
+    { args: [[[2, 400000], [600000, 999998]], [400000, 600000]], expected: [[2, 999998]] },
     { args: [EVENLY_SPACED, WIDE_INTERVAL], expected: insertInterval(EVENLY_SPACED, WIDE_INTERVAL) },
     { args: [SCRAMBLED, IN_A_GAP], expected: insertInterval(SCRAMBLED, IN_A_GAP) },
   ],
