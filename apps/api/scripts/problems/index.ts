@@ -1,6 +1,7 @@
 import type { ProblemSeed } from './types';
 import { threeSum } from './3sum';
 import { bestTimeToBuyAndSellStock } from './best-time-to-buy-and-sell-stock';
+import { binarySearch } from './binary-search';
 import { carFleet } from './car-fleet';
 import { containerWithMostWater } from './container-with-most-water';
 import { containsDuplicate } from './contains-duplicate';
@@ -59,4 +60,5 @@ export const PROBLEMS: ProblemSeed[] = [
   carFleet,
   dailyTemperatures,
   largestRectangleInHistogram,
+  binarySearch,
 ];
